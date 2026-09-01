@@ -1,0 +1,52 @@
+# NOTE: when .easignore exists, EAS uses it INSTEAD of .gitignore,
+# so this file must repeat everything .gitignore excludes.
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# typescript
+*.tsbuildinfo
+
+# --- EAS-specific ---
+# Local Gradle output must never be uploaded. It contains
+# android/build/generated/autolinking/autolinking.json with absolute
+# Windows paths, which the Linux builder reuses (the .sha cache keys
+# match) and then fails with "No variants exist" for every native module.
+android/build/
+android/.gradle/
+android/app/build/
+android/app/.cxx/
+android/.kotlin/
+ios/build/
+ios/Pods/
+
+# Env values come from the EAS "preview" environment, not from this file.
+.env
+.env*.local
