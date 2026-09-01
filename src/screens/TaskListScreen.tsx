@@ -49,7 +49,7 @@ export default function TaskListScreen({ navigation }: Props) {
     }
 
     // Apply sorting
-    return filteredTasks.sort((a, b) => {
+    return [...filteredTasks].sort((a, b) => {
       switch (sortBy) {
         case 'priority':
           const priorityOrder = { high: 3, medium: 2, low: 1 };
@@ -131,7 +131,7 @@ export default function TaskListScreen({ navigation }: Props) {
               <View style={styles.metaItem}>
                 <MaterialIcons name="schedule" size={16} color="#6B7280" />
                 <Text variant="bodySmall" style={styles.metaText}>
-                  Due: {new Date(task.dueDate).toLocaleDateString()}
+                  Due: {new Date(task.dueDate).toLocaleDateString()} · {new Date(task.dueDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                 </Text>
               </View>
             )}
