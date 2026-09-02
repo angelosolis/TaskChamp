@@ -8,6 +8,7 @@ import { useAppDispatch, useAppSelector } from '../store/store';
 import { registerUser, clearError } from '../store/slices/authSlice';
 import { loadPrograms } from '../store/slices/programsSlice';
 import { RootStackParamList, EDUCATION_LEVELS } from '../types';
+import { useMenu } from '../hooks/useMenu';
 
 type Props = StackScreenProps<RootStackParamList, 'Register'>;
 
@@ -19,8 +20,8 @@ export default function RegisterScreen({ navigation }: Props) {
   const [showPassword, setShowPassword] = useState(false);
   const [course, setCourse] = useState<string>('');
   const [educationLevel, setEducationLevel] = useState<string>('');
-  const [courseMenuVisible, setCourseMenuVisible] = useState(false);
-  const [eduMenuVisible, setEduMenuVisible] = useState(false);
+  const courseMenu = useMenu();
+  const eduMenu = useMenu();
 
   const dispatch = useAppDispatch();
   const { isLoading, error } = useAppSelector((state) => state.auth);
@@ -140,13 +141,13 @@ export default function RegisterScreen({ navigation }: Props) {
 
             {/* Course dropdown */}
             <Menu
-              visible={courseMenuVisible}
-              onDismiss={() => setCourseMenuVisible(false)}
+              visible={courseMenu.visible}
+              onDismiss={courseMenu.close}
               anchor={
                 <Surface style={styles.dropdownAnchor} elevation={0}>
                   <Button
                     mode="outlined"
-                    onPress={() => setCourseMenuVisible(true)}
+                    onPress={courseMenu.open}
                     style={styles.dropdownButton}
                     contentStyle={styles.dropdownContent}
                     icon="school"
@@ -162,7 +163,7 @@ export default function RegisterScreen({ navigation }: Props) {
                   title={`${p.code} — ${p.name}`}
                   onPress={() => {
                     setCourse(p.code);
-                    setCourseMenuVisible(false);
+                    courseMenu.close();
                   }}
                 />
               ))}
@@ -171,13 +172,13 @@ export default function RegisterScreen({ navigation }: Props) {
 
             {/* Education level dropdown */}
             <Menu
-              visible={eduMenuVisible}
-              onDismiss={() => setEduMenuVisible(false)}
+              visible={eduMenu.visible}
+              onDismiss={eduMenu.close}
               anchor={
                 <Surface style={styles.dropdownAnchor} elevation={0}>
                   <Button
                     mode="outlined"
-                    onPress={() => setEduMenuVisible(true)}
+                    onPress={eduMenu.open}
                     style={styles.dropdownButton}
                     contentStyle={styles.dropdownContent}
                     icon="account-school"
@@ -193,7 +194,7 @@ export default function RegisterScreen({ navigation }: Props) {
                   title={level}
                   onPress={() => {
                     setEducationLevel(level);
-                    setEduMenuVisible(false);
+                    eduMenu.close();
                   }}
                 />
               ))}

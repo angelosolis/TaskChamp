@@ -1,23 +1,26 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, ScrollView } from 'react-native';
-import { Text, Button, Card, Chip, FAB, Surface, Menu } from 'react-native-paper';
+import { View, StyleSheet, ScrollView, Linking, Alert, Modal } from 'react-native';
+import { Text, Button, Card, Chip, FAB, Surface, Menu, Dialog, Portal, IconButton } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { StackScreenProps } from '@react-navigation/stack';
-import { useNotification } from '../components/NotificationProvider';
+import * as Sharing from 'expo-sharing';
+import { VideoView, useVideoPlayer } from 'expo-video';
 
 import { useAppDispatch, useAppSelector } from '../store/store';
 import { updateTask, deleteTask } from '../store/slices/taskSlice';
-import { MainStackParamList } from '../types';
+import { MainStackParamList, AcademicResource } from '../types';
+import { useMenu } from '../hooks/useMenu';
 
 type Props = StackScreenProps<MainStackParamList, 'TaskDetail'>;
 
 export default function TaskDetailScreen({ route, navigation }: Props) {
   const { taskId } = route.params;
-  const [menuVisible, setMenuVisible] = useState(false);
+  const actionMenu = useMenu();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
 
   const dispatch = useAppDispatch();
   const { tasks } = useAppSelector((state) => state.tasks);
-  const { showWarning } = useNotification();
   
   const task = tasks.find(t => t.id === taskId);
 
@@ -49,19 +52,67 @@ export default function TaskDetailScreen({ route, navigation }: Props) {
       id: task.id,
       updates: { priority }
     }));
-    setMenuVisible(false);
+    actionMenu.close();
   };
 
   const handleDeleteTask = () => {
-    showWarning(
-      'Delete Task',
-      'Are you sure you want to delete this task? This action cannot be undone.'
-    );
-    // For demo purposes, delete after showing warning
-    setTimeout(async () => {
-      await dispatch(deleteTask(task.id));
-      navigation.goBack();
-    }, 2000);
+    setConfirmDelete(true);
+  };
+
+  const performDelete = async () => {
+    await dispatch(deleteTask(task.id));
+    setConfirmDelete(false);
+    navigation.goBack();
+  };
+
+  const openResource = async (resource: AcademicResource) => {
+    if (!resource.url) {
+      Alert.alert(resource.title, 'No content stored for this resource.');
+      return;
+    }
+    if (resource.type === 'video') {
+      setVideoUrl(resource.url);
+      return;
+    }
+    if (resource.type === 'link') {
+      try { await Linking.openURL(resource.url); }
+      catch { Alert.alert('Cannot open link', resource.url); }
+      return;
+    }
+    if (resource.type === 'note') {
+      Alert.alert(resource.title, resource.url);
+      return;
+    }
+    // document / file: share sheet so OS picks an app
+    try {
+      const canShare = await Sharing.isAvailableAsync();
+      if (canShare) {
+        await Sharing.shareAsync(resource.url);
+      } else {
+        await Linking.openURL(resource.url);
+      }
+    } catch (e: any) {
+      Alert.alert('Cannot open file', e?.message || 'No app available.');
+    }
+  };
+
+  const resourceIcon = (type: AcademicResource['type']) => {
+    switch (type) {
+      case 'link':     return 'link';
+      case 'video':    return 'play-circle';
+      case 'document': return 'file-document';
+      case 'note':     return 'note-text';
+      default:         return 'paperclip';
+    }
+  };
+  const resourceColor = (type: AcademicResource['type']) => {
+    switch (type) {
+      case 'link':     return '#3B82F6';
+      case 'video':    return '#F59E0B';
+      case 'document': return '#10B981';
+      case 'note':     return '#8B5CF6';
+      default:         return '#6B7280';
+    }
   };
 
   const getPriorityColor = (priority: string) => {
@@ -181,13 +232,13 @@ export default function TaskDetailScreen({ route, navigation }: Props) {
                   {safePriority.toUpperCase()}
                 </Chip>
                 <Menu
-                  visible={menuVisible}
-                  onDismiss={() => setMenuVisible(false)}
+                  visible={actionMenu.visible}
+                  onDismiss={actionMenu.close}
                   anchor={
                     <Button
                       mode="text"
                       compact
-                      onPress={() => setMenuVisible((v) => !v)}
+                      onPress={actionMenu.open}
                     >
                       Change
                     </Button>
@@ -240,7 +291,7 @@ export default function TaskDetailScreen({ route, navigation }: Props) {
                     dueSoon && !isOverdue && styles.dueSoonDate,
                   ]}
                 >
-                  {new Date(task.dueDate).toLocaleDateString()}
+                  {new Date(task.dueDate).toLocaleDateString()} · {new Date(task.dueDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                 </Text>
               </View>
             )}
@@ -284,6 +335,44 @@ export default function TaskDetailScreen({ route, navigation }: Props) {
               >
                 {task.description}
               </Text>
+            </Card.Content>
+          </Card>
+        )}
+
+        {/* Resources */}
+        {task.resources && task.resources.length > 0 && (
+          <Card style={styles.descriptionCard}>
+            <Card.Content>
+              <Text variant="titleMedium" style={styles.sectionTitle}>
+                Resources ({task.resources.length})
+              </Text>
+              <View style={styles.resourcesList}>
+                {task.resources.map((r) => (
+                  <Surface key={r.id} style={styles.resourceItem} elevation={1}>
+                    <View style={[styles.resourceIconWrap, { backgroundColor: resourceColor(r.type) + '20' }]}>
+                      <MaterialCommunityIcons
+                        name={resourceIcon(r.type) as any}
+                        size={20}
+                        color={resourceColor(r.type)}
+                      />
+                    </View>
+                    <View style={styles.resourceInfo}>
+                      <Text variant="bodyMedium" style={styles.resourceTitle} numberOfLines={1}>
+                        {r.title}
+                      </Text>
+                      <Text variant="bodySmall" style={styles.resourceType}>
+                        {r.type.charAt(0).toUpperCase() + r.type.slice(1)}
+                      </Text>
+                    </View>
+                    <IconButton
+                      icon={r.type === 'video' ? 'play' : 'open-in-new'}
+                      size={20}
+                      iconColor={resourceColor(r.type)}
+                      onPress={() => openResource(r)}
+                    />
+                  </Surface>
+                ))}
+              </View>
             </Card.Content>
           </Card>
         )}
@@ -342,7 +431,40 @@ export default function TaskDetailScreen({ route, navigation }: Props) {
           </Card.Content>
         </Card>
       </ScrollView>
+
+      <Portal>
+        <Dialog visible={confirmDelete} onDismiss={() => setConfirmDelete(false)}>
+          <Dialog.Title>Delete task?</Dialog.Title>
+          <Dialog.Content>
+            <Text>Are you sure you want to delete "{task.title}"? This cannot be undone.</Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setConfirmDelete(false)}>Cancel</Button>
+            <Button textColor="#DC2626" onPress={performDelete}>Delete</Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
+
+      {/* In-app video preview */}
+      {videoUrl && <VideoPreviewModal url={videoUrl} onClose={() => setVideoUrl(null)} />}
     </View>
+  );
+}
+
+function VideoPreviewModal({ url, onClose }: { url: string; onClose: () => void }) {
+  const player = useVideoPlayer(url, (p) => {
+    p.loop = false;
+    p.play();
+  });
+  return (
+    <Modal visible animationType="slide" onRequestClose={onClose} transparent={false}>
+      <View style={styles.videoModalContainer}>
+        <View style={styles.videoModalHeader}>
+          <IconButton icon="close" iconColor="#FFFFFF" size={28} onPress={onClose} />
+        </View>
+        <VideoView player={player} style={styles.videoPlayer} allowsFullscreen contentFit="contain" />
+      </View>
+    </Modal>
   );
 }
 
@@ -482,6 +604,28 @@ const styles = StyleSheet.create({
     color: '#4B5563',
     lineHeight: 20,
   },
+  resourcesList: { marginTop: 4, gap: 8 },
+  resourceItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 8,
+    borderRadius: 12,
+    backgroundColor: '#FFFFFF',
+  },
+  resourceIconWrap: {
+    width: 36, height: 36, borderRadius: 18,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  resourceInfo: { flex: 1, minWidth: 0 },
+  resourceTitle: { color: '#1F2937', fontWeight: '600' },
+  resourceType: { color: '#6B7280', marginTop: 2 },
+  videoModalContainer: { flex: 1, backgroundColor: '#000000' },
+  videoModalHeader: {
+    paddingTop: 40, paddingHorizontal: 8,
+    flexDirection: 'row', justifyContent: 'flex-end',
+  },
+  videoPlayer: { flex: 1 },
   timestampCard: {
     marginBottom: 16,
     elevation: 2,

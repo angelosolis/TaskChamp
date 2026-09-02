@@ -9,6 +9,7 @@ import { supabase } from '../../services/supabase';
 import { useNotification } from '../../components/NotificationProvider';
 import { ProfileRow, ProgramRow } from '../../types/database';
 import { EDUCATION_LEVELS } from '../../types';
+import { useMenu } from '../../hooks/useMenu';
 
 type EditState = {
   id: string;
@@ -18,6 +19,8 @@ type EditState = {
   role: 'student' | 'admin';
 };
 
+type StatusFilter = 'all' | 'pending' | 'approved' | 'rejected';
+
 export default function AdminUsersScreen() {
   const [users, setUsers] = useState<ProfileRow[]>([]);
   const [programs, setPrograms] = useState<ProgramRow[]>([]);
@@ -25,10 +28,26 @@ export default function AdminUsersScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [edit, setEdit] = useState<EditState | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
-  const [courseMenu, setCourseMenu] = useState(false);
-  const [eduMenu, setEduMenu] = useState(false);
-  const [roleMenu, setRoleMenu] = useState(false);
+  const courseMenu = useMenu();
+  const eduMenu = useMenu();
+  const roleMenu = useMenu();
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const { showSuccess, showError } = useNotification();
+
+  const setStatus = useCallback(async (id: string, status: 'approved' | 'rejected' | 'pending') => {
+    const { error } = await supabase.from('profiles').update({ status }).eq('id', id);
+    if (error) { showError('Update failed', error.message); return; }
+    showSuccess(
+      status === 'approved' ? 'User approved' : status === 'rejected' ? 'User rejected' : 'Status reset',
+      ''
+    );
+    setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, status } : u)));
+  }, [showError, showSuccess]);
+
+  const filteredUsers = statusFilter === 'all'
+    ? users
+    : users.filter((u) => u.status === statusFilter);
+  const pendingCount = users.filter((u) => u.status === 'pending').length;
 
   const fetchUsers = useCallback(async () => {
     const [{ data: profileData, error }, { data: programData }] = await Promise.all([
@@ -87,9 +106,24 @@ export default function AdminUsersScreen() {
     <View style={styles.container}>
       <ModernHeader
         title="Students"
-        subtitle={`${users.length} registered`}
+        subtitle={`${users.length} registered${pendingCount > 0 ? ` · ${pendingCount} pending` : ''}`}
         gradient={['#3B82F6', '#6366F1']}
       />
+
+      {/* Status filter row */}
+      <View style={styles.filterRow}>
+        {(['all', 'pending', 'approved', 'rejected'] as StatusFilter[]).map((f) => (
+          <Chip
+            key={f}
+            selected={statusFilter === f}
+            onPress={() => setStatusFilter(f)}
+            style={styles.filterChip}
+          >
+            {f.charAt(0).toUpperCase() + f.slice(1)}
+            {f === 'pending' && pendingCount > 0 ? ` (${pendingCount})` : ''}
+          </Chip>
+        ))}
+      </View>
 
       <ScrollView
         contentContainerStyle={styles.content}
@@ -97,34 +131,88 @@ export default function AdminUsersScreen() {
       >
         {loading ? (
           <View style={styles.loading}><ActivityIndicator size="large" color="#3B82F6" /></View>
-        ) : users.length === 0 ? (
+        ) : filteredUsers.length === 0 ? (
           <Card style={styles.emptyCard}><Card.Content style={styles.emptyContent}>
             <MaterialCommunityIcons name="account-off" size={48} color="#9CA3AF" />
-            <Text style={styles.emptyText}>No users yet.</Text>
+            <Text style={styles.emptyText}>
+              {statusFilter === 'all' ? 'No users yet.' : `No ${statusFilter} users.`}
+            </Text>
           </Card.Content></Card>
         ) : (
-          users.map((u) => (
-            <Card key={u.id} style={styles.userCard}>
-              <Card.Content>
-                <View style={styles.row}>
-                  <View style={styles.userInfo}>
-                    <Text variant="titleMedium" style={styles.userName}>{u.name}</Text>
-                    <Text variant="bodySmall" style={styles.userEmail}>{u.email}</Text>
-                    <View style={styles.chipRow}>
-                      {u.course ? <Chip compact style={styles.chip}>{u.course}</Chip> : null}
-                      {u.education_level ? <Chip compact style={styles.chip}>{u.education_level}</Chip> : null}
-                      <Chip compact style={[styles.chip, u.role === 'admin' && styles.adminChip]}
-                            textStyle={u.role === 'admin' ? styles.adminText : undefined}>
-                        {u.role}
-                      </Chip>
+          filteredUsers.map((u) => {
+            const status = u.status || 'approved';
+            const statusBg =
+              status === 'approved' ? '#D1FAE5' :
+              status === 'rejected' ? '#FEE2E2' : '#FEF3C7';
+            const statusColor =
+              status === 'approved' ? '#059669' :
+              status === 'rejected' ? '#DC2626' : '#D97706';
+            return (
+              <Card key={u.id} style={styles.userCard}>
+                <Card.Content>
+                  <View style={styles.row}>
+                    <View style={styles.userInfo}>
+                      <Text variant="titleMedium" style={styles.userName}>{u.name}</Text>
+                      <Text variant="bodySmall" style={styles.userEmail}>{u.email}</Text>
+                      <View style={styles.chipRow}>
+                        <Chip compact
+                          style={[styles.chip, { backgroundColor: statusBg }]}
+                          textStyle={{ color: statusColor, fontWeight: 'bold' }}>
+                          {status}
+                        </Chip>
+                        {u.course ? <Chip compact style={styles.chip}>{u.course}</Chip> : null}
+                        {u.education_level ? <Chip compact style={styles.chip}>{u.education_level}</Chip> : null}
+                        <Chip compact style={[styles.chip, u.role === 'admin' && styles.adminChip]}
+                              textStyle={u.role === 'admin' ? styles.adminText : undefined}>
+                          {u.role}
+                        </Chip>
+                      </View>
                     </View>
+                    <IconButton icon="pencil" size={20} onPress={() => openEdit(u)} />
+                    <IconButton icon="delete" size={20} iconColor="#DC2626" onPress={() => setDeleteId(u.id)} />
                   </View>
-                  <IconButton icon="pencil" size={20} onPress={() => openEdit(u)} />
-                  <IconButton icon="delete" size={20} iconColor="#DC2626" onPress={() => setDeleteId(u.id)} />
-                </View>
-              </Card.Content>
-            </Card>
-          ))
+
+                  {/* Approve / Reject actions for pending users */}
+                  {status === 'pending' && (
+                    <View style={styles.approvalRow}>
+                      <Button
+                        mode="contained"
+                        compact
+                        onPress={() => setStatus(u.id, 'approved')}
+                        buttonColor="#10B981"
+                        icon="check"
+                        style={styles.approveBtn}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        mode="outlined"
+                        compact
+                        onPress={() => setStatus(u.id, 'rejected')}
+                        textColor="#DC2626"
+                        icon="close"
+                        style={styles.rejectBtn}
+                      >
+                        Reject
+                      </Button>
+                    </View>
+                  )}
+                  {status === 'rejected' && (
+                    <View style={styles.approvalRow}>
+                      <Button
+                        mode="outlined"
+                        compact
+                        onPress={() => setStatus(u.id, 'approved')}
+                        icon="undo"
+                      >
+                        Reconsider (Approve)
+                      </Button>
+                    </View>
+                  )}
+                </Card.Content>
+              </Card>
+            );
+          })
         )}
       </ScrollView>
 
@@ -139,43 +227,43 @@ export default function AdminUsersScreen() {
                   onChangeText={(v) => setEdit({ ...edit, name: v })}
                 />
 
-                <Menu visible={courseMenu} onDismiss={() => setCourseMenu(false)} anchor={
+                <Menu visible={courseMenu.visible} onDismiss={courseMenu.close} anchor={
                   <Surface style={styles.menuAnchor} elevation={0}>
-                    <Button mode="outlined" onPress={() => setCourseMenu(true)} icon="school">
+                    <Button mode="outlined" onPress={courseMenu.open} icon="school">
                       {edit.course || 'Select course'}
                     </Button>
                   </Surface>
                 }>
-                  <Menu.Item title="(none)" onPress={() => { setEdit({ ...edit, course: '' }); setCourseMenu(false); }} />
+                  <Menu.Item title="(none)" onPress={() => { setEdit({ ...edit, course: '' }); courseMenu.close(); }} />
                   {programs.map((p) => (
                     <Menu.Item key={p.id} title={p.code}
-                      onPress={() => { setEdit({ ...edit, course: p.code }); setCourseMenu(false); }} />
+                      onPress={() => { setEdit({ ...edit, course: p.code }); courseMenu.close(); }} />
                   ))}
                 </Menu>
 
-                <Menu visible={eduMenu} onDismiss={() => setEduMenu(false)} anchor={
+                <Menu visible={eduMenu.visible} onDismiss={eduMenu.close} anchor={
                   <Surface style={styles.menuAnchor} elevation={0}>
-                    <Button mode="outlined" onPress={() => setEduMenu(true)} icon="account-school">
+                    <Button mode="outlined" onPress={eduMenu.open} icon="account-school">
                       {edit.educationLevel || 'Select level'}
                     </Button>
                   </Surface>
                 }>
-                  <Menu.Item title="(none)" onPress={() => { setEdit({ ...edit, educationLevel: '' }); setEduMenu(false); }} />
+                  <Menu.Item title="(none)" onPress={() => { setEdit({ ...edit, educationLevel: '' }); eduMenu.close(); }} />
                   {EDUCATION_LEVELS.map((lvl) => (
                     <Menu.Item key={lvl} title={lvl}
-                      onPress={() => { setEdit({ ...edit, educationLevel: lvl }); setEduMenu(false); }} />
+                      onPress={() => { setEdit({ ...edit, educationLevel: lvl }); eduMenu.close(); }} />
                   ))}
                 </Menu>
 
-                <Menu visible={roleMenu} onDismiss={() => setRoleMenu(false)} anchor={
+                <Menu visible={roleMenu.visible} onDismiss={roleMenu.close} anchor={
                   <Surface style={styles.menuAnchor} elevation={0}>
-                    <Button mode="outlined" onPress={() => setRoleMenu(true)} icon="shield-account">
+                    <Button mode="outlined" onPress={roleMenu.open} icon="shield-account">
                       Role: {edit.role}
                     </Button>
                   </Surface>
                 }>
-                  <Menu.Item title="student" onPress={() => { setEdit({ ...edit, role: 'student' }); setRoleMenu(false); }} />
-                  <Menu.Item title="admin" onPress={() => { setEdit({ ...edit, role: 'admin' }); setRoleMenu(false); }} />
+                  <Menu.Item title="student" onPress={() => { setEdit({ ...edit, role: 'student' }); roleMenu.close(); }} />
+                  <Menu.Item title="admin" onPress={() => { setEdit({ ...edit, role: 'admin' }); roleMenu.close(); }} />
                 </Menu>
               </View>
             ) : null}
@@ -218,4 +306,22 @@ const styles = StyleSheet.create({
   adminChip: { backgroundColor: '#8B5CF6' },
   adminText: { color: '#FFFFFF', fontWeight: 'bold' },
   menuAnchor: { backgroundColor: 'transparent' },
+  filterRow: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  filterChip: { backgroundColor: '#FFFFFF' },
+  approvalRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 12,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+  },
+  approveBtn: { flex: 1 },
+  rejectBtn: { flex: 1, borderColor: '#DC2626' },
 });

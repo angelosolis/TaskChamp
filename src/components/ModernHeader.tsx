@@ -9,8 +9,9 @@ interface Props {
   subtitle?: string;
   showBackButton?: boolean;
   onBackPress?: () => void;
+  leftElement?: React.ReactNode;
   rightElement?: React.ReactNode;
-  gradient?: string[];
+  gradient?: readonly [string, string, ...string[]];
 }
 
 export default function ModernHeader({ 
@@ -18,6 +19,7 @@ export default function ModernHeader({
   subtitle, 
   showBackButton = false, 
   onBackPress,
+  leftElement,
   rightElement,
   gradient = ['#667eea', '#764ba2']
 }: Props) {
@@ -39,6 +41,12 @@ export default function ModernHeader({
           />
         )}
         
+        {leftElement && (
+          <View style={styles.leftElement}>
+            {leftElement}
+          </View>
+        )}
+
         <View style={styles.titleSection}>
           <Text variant="headlineMedium" style={styles.title}>
             {title}
@@ -91,6 +99,9 @@ const styles = StyleSheet.create({
   subtitle: {
     color: '#FFFFFF',
     opacity: 0.9,
+  },
+  leftElement: {
+    marginRight: 12,
   },
   rightElement: {
     marginLeft: 16,

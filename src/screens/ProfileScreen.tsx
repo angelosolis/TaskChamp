@@ -12,6 +12,7 @@ import { useAppDispatch, useAppSelector } from '../store/store';
 import { logoutUser, updateProfile } from '../store/slices/authSlice';
 import { loadPrograms } from '../store/slices/programsSlice';
 import { MainTabParamList, MainStackParamList, EDUCATION_LEVELS } from '../types';
+import { useMenu } from '../hooks/useMenu';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'Profile'>,
@@ -29,8 +30,8 @@ export default function ProfileScreen({ navigation }: Props) {
   const [editName, setEditName] = useState(user?.name || '');
   const [editCourse, setEditCourse] = useState(user?.course || '');
   const [editEdu, setEditEdu] = useState(user?.educationLevel || '');
-  const [courseMenu, setCourseMenu] = useState(false);
-  const [eduMenu, setEduMenu] = useState(false);
+  const courseMenu = useMenu();
+  const eduMenu = useMenu();
 
   useEffect(() => {
     dispatch(loadPrograms());
@@ -130,7 +131,8 @@ export default function ProfileScreen({ navigation }: Props) {
         </Card.Content>
       </Card>
 
-      {/* Statistics Card */}
+      {/* Statistics Card — hidden for admins (no tasks of their own) */}
+      {user?.role !== 'admin' && (
       <Card style={styles.statsCard}>
         <Card.Content>
           <Text variant="titleMedium" style={styles.cardTitle}>
@@ -176,8 +178,10 @@ export default function ProfileScreen({ navigation }: Props) {
           </View>
         </Card.Content>
       </Card>
+      )}
 
-      {/* Achievement Card */}
+      {/* Achievement Card — hidden for admins */}
+      {user?.role !== 'admin' && (
       <Card style={styles.achievementCard}>
         <Card.Content>
           <Text variant="titleMedium" style={styles.cardTitle}>
@@ -233,6 +237,7 @@ export default function ProfileScreen({ navigation }: Props) {
           </View>
         </Card.Content>
       </Card>
+      )}
 
       {/* Features Card — student only (admin tabs already cover their flows) */}
       {user?.role !== 'admin' && (
@@ -244,8 +249,8 @@ export default function ProfileScreen({ navigation }: Props) {
 
           <List.Section>
             <List.Item
-              title="Manage Courses"
-              description="Add, edit, or remove your courses"
+              title="Manage Subjects"
+              description="Add, edit, or remove your subjects"
               left={(props) => <MaterialIcons {...props} name="menu-book" size={24} color="#6366F1" />}
               right={(props) => <MaterialIcons {...props} name="chevron-right" size={24} color="#6B7280" />}
               onPress={() => navigation.navigate('ManageCourses')}
@@ -389,31 +394,31 @@ export default function ProfileScreen({ navigation }: Props) {
                 onChangeText={setEditName}
               />
 
-              <Menu visible={courseMenu} onDismiss={() => setCourseMenu(false)} anchor={
+              <Menu visible={courseMenu.visible} onDismiss={courseMenu.close} anchor={
                 <Surface style={{ backgroundColor: 'transparent' }} elevation={0}>
-                  <Button mode="outlined" onPress={() => setCourseMenu(true)} icon="school">
+                  <Button mode="outlined" onPress={courseMenu.open} icon="school">
                     {editCourse || 'Select course'}
                   </Button>
                 </Surface>
               }>
-                <Menu.Item title="(none)" onPress={() => { setEditCourse(''); setCourseMenu(false); }} />
+                <Menu.Item title="(none)" onPress={() => { setEditCourse(''); courseMenu.close(); }} />
                 {programs.map((p) => (
                   <Menu.Item key={p.id} title={p.code}
-                    onPress={() => { setEditCourse(p.code); setCourseMenu(false); }} />
+                    onPress={() => { setEditCourse(p.code); courseMenu.close(); }} />
                 ))}
               </Menu>
 
-              <Menu visible={eduMenu} onDismiss={() => setEduMenu(false)} anchor={
+              <Menu visible={eduMenu.visible} onDismiss={eduMenu.close} anchor={
                 <Surface style={{ backgroundColor: 'transparent' }} elevation={0}>
-                  <Button mode="outlined" onPress={() => setEduMenu(true)} icon="account-school">
+                  <Button mode="outlined" onPress={eduMenu.open} icon="account-school">
                     {editEdu || 'Select education level'}
                   </Button>
                 </Surface>
               }>
-                <Menu.Item title="(none)" onPress={() => { setEditEdu(''); setEduMenu(false); }} />
+                <Menu.Item title="(none)" onPress={() => { setEditEdu(''); eduMenu.close(); }} />
                 {EDUCATION_LEVELS.map((lvl) => (
                   <Menu.Item key={lvl} title={lvl}
-                    onPress={() => { setEditEdu(lvl); setEduMenu(false); }} />
+                    onPress={() => { setEditEdu(lvl); eduMenu.close(); }} />
                 ))}
               </Menu>
             </View>

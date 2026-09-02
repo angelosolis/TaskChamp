@@ -8,12 +8,13 @@ import ModernHeader from '../components/ModernHeader';
 import { useAppDispatch, useAppSelector } from '../store/store';
 import { updateTask, setFilter, setSortBy } from '../store/slices/taskSlice';
 import { MainStackParamList, Task } from '../types';
+import { useMenu } from '../hooks/useMenu';
 
 type Props = StackScreenProps<MainStackParamList, 'TaskList'>;
 
 export default function TaskListScreen({ navigation }: Props) {
   const [searchQuery, setSearchQuery] = useState('');
-  const [sortMenuVisible, setSortMenuVisible] = useState(false);
+  const sortMenu = useMenu();
   
   const dispatch = useAppDispatch();
   const { tasks, filter, sortBy } = useAppSelector((state) => state.tasks);
@@ -169,13 +170,13 @@ export default function TaskListScreen({ navigation }: Props) {
         }
         rightElement={
           <Menu
-            visible={sortMenuVisible}
-            onDismiss={() => setSortMenuVisible(false)}
+            visible={sortMenu.visible}
+            onDismiss={sortMenu.close}
             anchor={
               <Button
                 mode="text"
                 compact
-                onPress={() => setSortMenuVisible(true)}
+                onPress={sortMenu.open}
                 textColor="#FFFFFF"
               >
                 <MaterialIcons name="sort" size={20} color="#FFFFFF" />
@@ -187,21 +188,21 @@ export default function TaskListScreen({ navigation }: Props) {
               title="By Date Created"
               onPress={() => {
                 dispatch(setSortBy('created'));
-                setSortMenuVisible(false);
+                sortMenu.close();
               }}
             />
             <Menu.Item
               title="By Due Date"
               onPress={() => {
                 dispatch(setSortBy('dueDate'));
-                setSortMenuVisible(false);
+                sortMenu.close();
               }}
             />
             <Menu.Item
               title="By Priority"
               onPress={() => {
                 dispatch(setSortBy('priority'));
-                setSortMenuVisible(false);
+                sortMenu.close();
               }}
             />
           </Menu>

@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, ScrollView, KeyboardAvoidingView, Platform, Alert, Linking } from 'react-native';
+import { View, StyleSheet, ScrollView, KeyboardAvoidingView, Platform, Alert, Linking, Modal } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
-import { Text, TextInput, Button, Card, Snackbar, SegmentedButtons, Surface, Menu, Chip, Divider, IconButton } from 'react-native-paper';
+import * as Sharing from 'expo-sharing';
+import { VideoView, useVideoPlayer } from 'expo-video';
+import { Text, TextInput, Button, Card, Snackbar, SegmentedButtons, Surface, Menu, Chip, Divider, IconButton, Portal, Dialog } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -13,10 +15,12 @@ import ModernHeader from '../components/ModernHeader';
 import { useAppDispatch, useAppSelector } from '../store/store';
 import { createTask } from '../store/slices/taskSlice';
 import { loadCourses } from '../store/slices/academicSlice';
+import { detectTaskPriority } from '../services/geminiService';
 import { MainTabParamList, MainStackParamList, Course, AcademicResource } from '../types';
 import { inAppAlertService } from '../services/inAppAlertService';
 import { useNotification } from '../components/NotificationProvider';
 import StudyTimerWidget from '../components/StudyTimerWidget';
+import { useMenu } from '../hooks/useMenu';
 
 type Props = CompositeScreenProps<
   BottomTabScreenProps<MainTabParamList, 'Create'>,
@@ -31,6 +35,10 @@ export default function CreateTaskScreen({ navigation }: Props) {
   const [category, setCategory] = useState('');
   const [dueDate, setDueDate] = useState<Date | undefined>(undefined);
   const [showDatePicker, setShowDatePicker] = useState(false);
+  const [showTimePicker, setShowTimePicker] = useState(false);
+  // After picking the date, we open the time picker — this carries the chosen
+  // date forward so we combine date + time into a single Date.
+  const [pendingDate, setPendingDate] = useState<Date | undefined>(undefined);
   const [successVisible, setSuccessVisible] = useState(false);
 
   // Academic fields
@@ -42,7 +50,7 @@ export default function CreateTaskScreen({ navigation }: Props) {
   const [resources, setResources] = useState<AcademicResource[]>([]);
   
   // UI state
-  const [showCourseMenu, setShowCourseMenu] = useState(false);
+  const courseMenu = useMenu();
   const [showResourceDialog, setShowResourceDialog] = useState(false);
   const [newResourceTitle, setNewResourceTitle] = useState('');
   const [newResourceUrl, setNewResourceUrl] = useState('');
@@ -50,11 +58,27 @@ export default function CreateTaskScreen({ navigation }: Props) {
   const [pickedFileName, setPickedFileName] = useState<string>('');
   const [pickedFileSize, setPickedFileSize] = useState<number | null>(null);
   const [showTimer, setShowTimer] = useState(false);
+  // Priority is set by AI by default. Picker only shows when user opts in
+  // OR when the due-date conflicts with another upcoming task.
+  const [priorityOverridden, setPriorityOverridden] = useState(false);
+  // In-app video preview (for video resources)
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
 
   const dispatch = useAppDispatch();
   const { isLoading, error } = useAppSelector((state) => state.tasks);
   const { courses } = useAppSelector((state) => state.academic);
+  const { tasks: existingTasks } = useAppSelector((state) => state.tasks);
   const { showInfo, showError } = useNotification();
+
+  // Detect if any other upcoming (incomplete) task shares the same due-date date
+  const hasConflictingDueDate = (() => {
+    if (!dueDate) return false;
+    const sel = dueDate.toDateString();
+    return existingTasks.some(
+      (t) => !t.completed && t.dueDate && new Date(t.dueDate).toDateString() === sel
+    );
+  })();
+  const showPriorityPicker = priorityOverridden || hasConflictingDueDate;
 
   useEffect(() => {
     dispatch(loadCourses());
@@ -66,10 +90,24 @@ export default function CreateTaskScreen({ navigation }: Props) {
     }
 
     try {
+      // If user didn't override and there's no conflict, let AI determine priority.
+      let finalPriority: 'low' | 'medium' | 'high' = priority;
+      if (!priorityOverridden && !hasConflictingDueDate) {
+        finalPriority = await detectTaskPriority({
+          title: title.trim(),
+          description: description.trim() || undefined,
+          isAcademic,
+          taskType,
+          course: courses.find((c) => c.id === selectedCourseId)?.code,
+          dueDate: dueDate?.toISOString(),
+          weight: gradeWeight ? parseFloat(gradeWeight) : undefined,
+        });
+      }
+
       const taskData: any = {
         title: title.trim(),
         description: description.trim() || undefined,
-        priority,
+        priority: finalPriority,
         category: category.trim() || undefined,
         dueDate: dueDate?.toISOString(),
         completed: false,
@@ -100,6 +138,7 @@ export default function CreateTaskScreen({ navigation }: Props) {
       setGradeWeight('');
       setResources([]);
       setShowTimer(false);
+      setPriorityOverridden(false);
       
       // Show success message
       setSuccessVisible(true);
@@ -115,10 +154,27 @@ export default function CreateTaskScreen({ navigation }: Props) {
 
 
   const handleDateChange = (event: any, selectedDate?: Date) => {
-    setShowDatePicker(Platform.OS === 'ios');
-    if (selectedDate) {
-      setDueDate(selectedDate);
+    setShowDatePicker(false);
+    if (event.type === 'dismissed' || !selectedDate) return;
+    // Stash the date and immediately open the time picker so user picks both
+    setPendingDate(selectedDate);
+    setShowTimePicker(true);
+  };
+
+  const handleTimeChange = (event: any, selectedTime?: Date) => {
+    setShowTimePicker(false);
+    if (event.type === 'dismissed' || !selectedTime || !pendingDate) {
+      // user cancelled time — fall back to just the date (midnight)
+      if (pendingDate) setDueDate(pendingDate);
+      setPendingDate(undefined);
+      return;
     }
+    const combined = new Date(pendingDate);
+    combined.setHours(selectedTime.getHours());
+    combined.setMinutes(selectedTime.getMinutes());
+    combined.setSeconds(0);
+    setDueDate(combined);
+    setPendingDate(undefined);
   };
 
   // Resource management functions
@@ -170,25 +226,40 @@ export default function CreateTaskScreen({ navigation }: Props) {
   };
 
   const handleOpenResource = async (resource: AcademicResource) => {
-    if (!resource.url) return;
-    if (resource.type === 'link') {
-      try { await Linking.openURL(resource.url); } catch { Alert.alert('Cannot open link', resource.url); }
+    if (!resource.url) {
+      Alert.alert(resource.title, 'No content stored for this resource.');
       return;
     }
-    if (resource.type === 'document' || resource.type === 'video' || resource.type === 'file') {
+    // Video: play inside the app via expo-video modal
+    if (resource.type === 'video') {
+      setVideoUrl(resource.url);
+      return;
+    }
+    // Web links: open in browser
+    if (resource.type === 'link') {
       try {
-        const supported = await Linking.canOpenURL(resource.url);
-        if (supported) {
-          await Linking.openURL(resource.url);
-        } else {
-          Alert.alert('No app available', 'Install an app that can open this file type.');
-        }
+        await Linking.openURL(resource.url);
       } catch {
-        Alert.alert('Cannot open file', resource.url);
+        Alert.alert('Cannot open link', resource.url);
       }
       return;
     }
-    Alert.alert(resource.title, resource.url);
+    // Plain text notes: just show inline
+    if (resource.type === 'note') {
+      Alert.alert(resource.title, resource.url);
+      return;
+    }
+    // Documents / other files: use the OS share sheet so user picks an app
+    try {
+      const canShare = await Sharing.isAvailableAsync();
+      if (canShare) {
+        await Sharing.shareAsync(resource.url);
+      } else {
+        await Linking.openURL(resource.url);
+      }
+    } catch (e: any) {
+      Alert.alert('Cannot open file', e?.message || 'No app available to open this file.');
+    }
   };
 
   const formatFileSize = (bytes: number | null) => {
@@ -227,8 +298,15 @@ export default function CreateTaskScreen({ navigation }: Props) {
     { value: 'high', label: 'High', icon: 'keyboard-arrow-up' },
   ];
 
-  const personalCategories = [
-    'Health', 'Fitness', 'Home', 'Errand', 'Finance', 'Hobby', 'Family', 'Work',
+  const personalCategoryOptions = [
+    { value: 'Health', label: 'Health', icon: 'heart-pulse' },
+    { value: 'Fitness', label: 'Fitness', icon: 'run' },
+    { value: 'Home', label: 'Home', icon: 'home' },
+    { value: 'Errand', label: 'Errand', icon: 'cart' },
+    { value: 'Finance', label: 'Finance', icon: 'cash' },
+    { value: 'Hobby', label: 'Hobby', icon: 'palette' },
+    { value: 'Family', label: 'Family', icon: 'account-group' },
+    { value: 'Work', label: 'Work', icon: 'briefcase' },
   ];
 
   const switchMode = (academic: boolean) => {
@@ -242,6 +320,7 @@ export default function CreateTaskScreen({ navigation }: Props) {
       setSelectedCourseId('');
       setTaskType('other');
       setGradeWeight('');
+      setDifficulty('medium'); // reset since the picker is hidden in Personal
     }
   };
 
@@ -286,34 +365,74 @@ export default function CreateTaskScreen({ navigation }: Props) {
               left={<TextInput.Icon icon="note-text" />}
             />
 
-            {/* Priority */}
-            <View style={styles.section}>
-              <Text variant="titleSmall" style={styles.sectionTitle}>
-                Priority Level
-              </Text>
-              <SegmentedButtons
-                value={priority}
-                onValueChange={setPriority as any}
-                buttons={[
-                  {
-                    value: 'low',
-                    label: 'Low',
-                    icon: () => <MaterialCommunityIcons name="chevron-down" size={16} color="#059669" />,
-                  },
-                  {
-                    value: 'medium',
-                    label: 'Medium',
-                    icon: () => <MaterialCommunityIcons name="minus" size={16} color="#D97706" />,
-                  },
-                  {
-                    value: 'high',
-                    label: 'High',
-                    icon: () => <MaterialCommunityIcons name="chevron-up" size={16} color="#DC2626" />,
-                  },
-                ]}
-                style={styles.segmentedButtons}
-              />
-            </View>
+            {/* Priority — hidden by default; AI auto-detects on Save.
+                Shows when user explicitly overrides OR when due-date conflicts
+                with another upcoming task. */}
+            {showPriorityPicker ? (
+              <View style={styles.section}>
+                <View style={styles.priorityHeaderRow}>
+                  <Text variant="titleSmall" style={styles.sectionTitle}>
+                    Priority Level
+                  </Text>
+                  {hasConflictingDueDate && !priorityOverridden ? (
+                    <Text style={styles.priorityHelpText} numberOfLines={2}>
+                      Same due-date as another task — please pick a priority.
+                    </Text>
+                  ) : (
+                    <Button
+                      mode="text"
+                      compact
+                      onPress={() => setPriorityOverridden(false)}
+                      labelStyle={styles.priorityToggleLabel}
+                    >
+                      Use AI auto
+                    </Button>
+                  )}
+                </View>
+                <SegmentedButtons
+                  value={priority}
+                  onValueChange={(v) => { setPriority(v as any); setPriorityOverridden(true); }}
+                  buttons={[
+                    {
+                      value: 'low',
+                      label: 'Low',
+                      icon: () => <MaterialCommunityIcons name="chevron-down" size={16} color="#059669" />,
+                    },
+                    {
+                      value: 'medium',
+                      label: 'Medium',
+                      icon: () => <MaterialCommunityIcons name="minus" size={16} color="#D97706" />,
+                    },
+                    {
+                      value: 'high',
+                      label: 'High',
+                      icon: () => <MaterialCommunityIcons name="chevron-up" size={16} color="#DC2626" />,
+                    },
+                  ]}
+                  style={styles.segmentedButtons}
+                />
+              </View>
+            ) : (
+              <Surface style={styles.aiPriorityCard} elevation={1}>
+                <MaterialCommunityIcons name="robot-happy-outline" size={20} color="#8B5CF6" />
+                <View style={{ flex: 1 }}>
+                  <Text variant="bodyMedium" style={styles.aiPriorityTitle}>
+                    Task AI will set the priority
+                  </Text>
+                  <Text variant="bodySmall" style={styles.aiPriorityHint}>
+                    Based on title, deadline, and complexity. You can override.
+                  </Text>
+                </View>
+                <Button
+                  mode="text"
+                  compact
+                  onPress={() => setPriorityOverridden(true)}
+                  labelStyle={styles.priorityToggleLabel}
+                >
+                  Set manually
+                </Button>
+              </Surface>
+            )}
 
             {/* Due Date */}
             <View style={styles.section}>
@@ -327,7 +446,9 @@ export default function CreateTaskScreen({ navigation }: Props) {
                 contentStyle={styles.dateButtonContent}
               >
                 <MaterialCommunityIcons name="clock" size={20} />
-                {dueDate ? dueDate.toDateString() : 'Select due date'}
+                {dueDate
+                  ? `${dueDate.toLocaleDateString()} · ${dueDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                  : 'Select due date & time'}
               </Button>
               {dueDate && (
                 <Button
@@ -397,17 +518,17 @@ export default function CreateTaskScreen({ navigation }: Props) {
                 <View style={styles.fieldLabelRow}>
                   <MaterialCommunityIcons name="book-open-variant" size={16} color="#374151" />
                   <Text variant="titleSmall" style={styles.fieldLabelText}>
-                    Course
+                    Subject
                   </Text>
                 </View>
                 <Menu
-                  visible={showCourseMenu}
-                  onDismiss={() => setShowCourseMenu(false)}
+                  visible={courseMenu.visible}
+                  onDismiss={courseMenu.close}
                   anchor={
                     <Surface style={styles.courseSelector} elevation={1}>
                       <Button
                         mode="text"
-                        onPress={() => setShowCourseMenu((v) => !v)}
+                        onPress={courseMenu.open}
                         style={styles.courseSelectorButton}
                         contentStyle={styles.courseSelectorContent}
                         labelStyle={styles.courseSelectorLabel}
@@ -423,7 +544,7 @@ export default function CreateTaskScreen({ navigation }: Props) {
                             </Text>
                           </View>
                         ) : (
-                          <Text style={styles.placeholderText}>Select Course</Text>
+                          <Text style={styles.placeholderText}>Select Subject</Text>
                         )}
                         <MaterialCommunityIcons name="chevron-down" size={20} color="#6B7280" />
                       </Button>
@@ -435,7 +556,7 @@ export default function CreateTaskScreen({ navigation }: Props) {
                       key={course.id}
                       onPress={() => {
                         setSelectedCourseId(course.id);
-                        setShowCourseMenu(false);
+                        courseMenu.close();
                       }}
                       title={course.code}
                       titleStyle={{ fontWeight: '600' }}
@@ -447,17 +568,17 @@ export default function CreateTaskScreen({ navigation }: Props) {
                   <Divider />
                   <Menu.Item
                     onPress={() => {
-                      setShowCourseMenu(false);
+                      courseMenu.close();
                       navigation.navigate('ManageCourses');
                     }}
-                    title="Add New Course"
+                    title="Add New Subject"
                     leadingIcon="plus"
                   />
                   {selectedCourseId && (
                     <Menu.Item
                       onPress={() => {
                         setSelectedCourseId('');
-                        setShowCourseMenu(false);
+                        courseMenu.close();
                       }}
                       title="Clear Selection"
                       leadingIcon="close"
@@ -534,92 +655,62 @@ export default function CreateTaskScreen({ navigation }: Props) {
 
             {/* Personal section — only when Personal mode */}
             {!isAcademic && (
-              <View style={styles.section}>
-                <TextInput
-                  label="Category (Optional)"
-                  value={category}
-                  onChangeText={setCategory}
-                  mode="outlined"
-                  style={styles.input}
-                  placeholder="e.g., Health, Fitness, Errand"
-                  left={<TextInput.Icon icon="label" />}
-                />
-                <View style={styles.categoryChips}>
-                  {personalCategories.map((cat) => (
-                    <Button
-                      key={cat}
-                      mode={category === cat ? 'contained' : 'outlined'}
-                      compact
-                      onPress={() => setCategory(category === cat ? '' : cat)}
-                      style={styles.categoryChip}
-                    >
-                      {cat}
-                    </Button>
-                  ))}
+              <View style={styles.academicSection}>
+                <Surface style={styles.academicHeader} elevation={1}>
+                  <MaterialCommunityIcons name="run" size={24} color="#10B981" />
+                  <Text variant="titleLarge" style={styles.academicTitle}>
+                    Personal Details
+                  </Text>
+                  <Text variant="bodySmall" style={styles.academicSubtitle}>
+                    Optional - for personal task tracking
+                  </Text>
+                </Surface>
+
+                <View style={styles.academicField}>
+                  <View style={styles.fieldLabelRow}>
+                    <MaterialCommunityIcons name="clipboard-text-outline" size={16} color="#374151" />
+                    <Text variant="titleSmall" style={styles.fieldLabelText}>
+                      Task Type
+                    </Text>
+                  </View>
+                  <View style={styles.taskTypeGrid}>
+                    {personalCategoryOptions.map((option) => (
+                      <Surface
+                        key={option.value}
+                        style={[
+                          styles.taskTypeCard,
+                          category === option.value && styles.selectedTaskTypeCard,
+                        ]}
+                        elevation={category === option.value ? 3 : 1}
+                      >
+                        <Button
+                          mode="text"
+                          onPress={() => setCategory(category === option.value ? '' : option.value)}
+                          style={styles.taskTypeButton}
+                          contentStyle={styles.taskTypeButtonContent}
+                          labelStyle={[
+                            styles.taskTypeLabel,
+                            category === option.value && styles.selectedTaskTypeLabel,
+                          ]}
+                        >
+                          <MaterialCommunityIcons
+                            name={option.icon as any}
+                            size={20}
+                            color={category === option.value ? '#FFFFFF' : '#6B7280'}
+                          />
+                          {option.label}
+                        </Button>
+                      </Surface>
+                    ))}
+                  </View>
                 </View>
               </View>
             )}
 
-            {/* Common section — both modes: effort tracking + attachments */}
-            <View style={styles.academicRow}>
-              <View style={styles.academicFieldHalf}>
-                <View style={styles.fieldLabelRow}>
-                  <MaterialCommunityIcons name="clock-outline" size={16} color="#374151" />
-                  <Text variant="titleSmall" style={styles.fieldLabelText}>
-                    Est. Time
-                  </Text>
-                </View>
-                <Surface style={styles.inputSurface} elevation={1}>
-                  <TextInput
-                    value={estimatedTime}
-                    onChangeText={setEstimatedTime}
-                    mode="flat"
-                    keyboardType="numeric"
-                    placeholder="90"
-                    right={<TextInput.Affix text="min" />}
-                    style={styles.flatInput}
-                    contentStyle={styles.flatInputContent}
-                  />
-                </Surface>
-              </View>
+            {/* Est. Time removed per panel feedback — priority + due date cover effort */}
 
-              <View style={styles.academicFieldHalf}>
-                <View style={styles.fieldLabelRow}>
-                  <MaterialCommunityIcons name="target" size={16} color="#374151" />
-                  <Text variant="titleSmall" style={styles.fieldLabelText}>
-                    Difficulty
-                  </Text>
-                </View>
-                <View style={styles.difficultyContainer}>
-                  {['easy', 'medium', 'hard'].map((level) => (
-                    <Surface
-                      key={level}
-                      style={[
-                        styles.difficultyChip,
-                        difficulty === level && styles.selectedDifficultyChip,
-                      ]}
-                      elevation={difficulty === level ? 2 : 0}
-                    >
-                      <Button
-                        mode="text"
-                        compact
-                        onPress={() => setDifficulty(level as any)}
-                        style={styles.difficultyButton}
-                        contentStyle={styles.difficultyButtonContent}
-                        labelStyle={[
-                          styles.difficultyLabel,
-                          difficulty === level && styles.selectedDifficultyLabel,
-                        ]}
-                      >
-                        {level.charAt(0).toUpperCase() + level.slice(1)}
-                      </Button>
-                    </Surface>
-                  ))}
-                </View>
-              </View>
-            </View>
-
-            {/* Resources — both modes */}
+            {/* Resources — Academic mode only */}
+            {isAcademic && (
             <View style={styles.academicField}>
               <View style={styles.resourcesHeader}>
                 <View style={styles.fieldLabelRow}>
@@ -669,33 +760,9 @@ export default function CreateTaskScreen({ navigation }: Props) {
                 </Surface>
               )}
             </View>
+            )}
 
-            <Divider style={styles.divider} />
-
-            {/* Optional Focus Timer — opt-in, hidden by default */}
-            <View style={styles.section}>
-              <Button
-                mode="outlined"
-                onPress={() => setShowTimer((v) => !v)}
-                icon={() => (
-                  <MaterialCommunityIcons
-                    name={showTimer ? 'chevron-up' : 'timer-outline'}
-                    size={18}
-                    color="#667eea"
-                  />
-                )}
-                style={styles.timerToggleButton}
-                contentStyle={styles.timerToggleContent}
-                textColor="#667eea"
-              >
-                {showTimer ? 'Hide Focus Timer' : 'Start a Focus Session'}
-              </Button>
-              {showTimer && (
-                <View style={styles.timerWidgetWrap}>
-                  <StudyTimerWidget compact={true} />
-                </View>
-              )}
-            </View>
+            {/* Focus Timer removed from Create Task — use the Academic Hub tab to run the timer */}
 
             {/* Create Task Button */}
             <Button
@@ -715,7 +782,7 @@ export default function CreateTaskScreen({ navigation }: Props) {
           </Card.Content>
         </Card>
 
-        {/* Date Picker */}
+        {/* Date Picker — opens first, then auto-opens Time Picker */}
         {showDatePicker && (
           <DateTimePicker
             value={dueDate || new Date()}
@@ -725,46 +792,23 @@ export default function CreateTaskScreen({ navigation }: Props) {
             minimumDate={new Date()}
           />
         )}
+        {showTimePicker && (
+          <DateTimePicker
+            value={pendingDate || dueDate || new Date()}
+            mode="time"
+            display="default"
+            is24Hour={false}
+            onChange={handleTimeChange}
+          />
+        )}
 
-        {/* Working Resource Dialog */}
-        {showResourceDialog && (
-          <View style={styles.dialogOverlay}>
-            <View style={styles.dialogBackdrop} onTouchEnd={handleCloseResourceDialog} />
-            <Surface style={styles.resourceDialog} elevation={10}>
-              {/* Header */}
-              <LinearGradient
-                colors={['#667eea', '#764ba2']}
-                style={styles.dialogGradientHeader}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-              >
-                <View style={styles.dialogHeaderContent}>
-                  <View style={styles.dialogTitleContainer}>
-                    <MaterialCommunityIcons name="plus-circle" size={24} color="#FFFFFF" />
-                    <Text variant="headlineSmall" style={styles.dialogMainTitle}>
-                      Add Resource
-                    </Text>
-                  </View>
-                  <IconButton
-                    icon="close"
-                    size={22}
-                    iconColor="#FFFFFF"
-                    onPress={handleCloseResourceDialog}
-                    style={styles.dialogCloseButton}
-                  />
-                </View>
-                <Text variant="bodyMedium" style={styles.dialogSubtitle}>
-                  Attach links, documents, or notes to your task
-                </Text>
-              </LinearGradient>
-
-              {/* Main Content */}
-              <View style={styles.contentContainer}>
-                {/* Resource Type Selection */}
-                <Text variant="titleMedium" style={[styles.sectionTitle, { marginTop: 0 }]}>
-                  Choose Resource Type
-                </Text>
-                
+        {/* Resource Dialog — Paper Dialog (reliable on Android) */}
+        <Portal>
+          <Dialog visible={showResourceDialog} onDismiss={handleCloseResourceDialog} style={styles.resourceDialogV2}>
+            <Dialog.Title>Add Resource</Dialog.Title>
+            <Dialog.ScrollArea style={styles.resourceDialogScroll}>
+              <ScrollView contentContainerStyle={styles.resourceDialogContent}>
+                <Text variant="bodySmall" style={styles.resourceTypeLabel}>Type</Text>
                 <View style={styles.typeGrid}>
                   {[
                     { value: 'link', label: 'Web Link', icon: 'link', color: '#3B82F6' },
@@ -776,24 +820,24 @@ export default function CreateTaskScreen({ navigation }: Props) {
                       key={type.value}
                       style={[
                         styles.typeCard,
-                        newResourceType === type.value && styles.selectedTypeCard
+                        newResourceType === type.value && styles.selectedTypeCard,
                       ]}
                       onPress={() => setNewResourceType(type.value as any)}
                     >
                       <Card.Content style={styles.typeCardContent}>
                         <View style={[
                           styles.typeIconContainer,
-                          { backgroundColor: newResourceType === type.value ? type.color : '#F3F4F6' }
+                          { backgroundColor: newResourceType === type.value ? type.color : '#F3F4F6' },
                         ]}>
-                          <MaterialCommunityIcons 
-                            name={type.icon as any} 
-                            size={20} 
-                            color={newResourceType === type.value ? '#FFFFFF' : type.color} 
+                          <MaterialCommunityIcons
+                            name={type.icon as any}
+                            size={20}
+                            color={newResourceType === type.value ? '#FFFFFF' : type.color}
                           />
                         </View>
                         <Text style={[
                           styles.typeCardLabel,
-                          { color: newResourceType === type.value ? type.color : '#6B7280' }
+                          { color: newResourceType === type.value ? type.color : '#6B7280' },
                         ]}>
                           {type.label}
                         </Text>
@@ -802,25 +846,18 @@ export default function CreateTaskScreen({ navigation }: Props) {
                   ))}
                 </View>
 
-                {/* Resource Title */}
-                <Text variant="titleMedium" style={styles.sectionTitle}>
-                  Resource Title *
-                </Text>
                 <TextInput
+                  label="Title *"
                   value={newResourceTitle}
                   onChangeText={setNewResourceTitle}
                   mode="outlined"
-                  placeholder="e.g., Chapter 5 PDF, Tutorial Video, Study Notes..."
+                  placeholder="e.g., Chapter 5 PDF"
                   style={styles.dialogInput}
                   left={<TextInput.Icon icon="text" />}
                 />
 
-                {/* Resource Content */}
                 {(newResourceType === 'document' || newResourceType === 'video') ? (
                   <>
-                    <Text variant="titleMedium" style={styles.sectionTitle}>
-                      {newResourceType === 'video' ? 'Video File' : 'Document'}
-                    </Text>
                     <Button
                       mode="outlined"
                       onPress={handlePickFile}
@@ -838,9 +875,7 @@ export default function CreateTaskScreen({ navigation }: Props) {
                           color={newResourceType === 'video' ? '#F59E0B' : '#10B981'}
                         />
                         <View style={styles.pickedFileInfo}>
-                          <Text style={styles.pickedFileName} numberOfLines={1}>
-                            {pickedFileName}
-                          </Text>
+                          <Text style={styles.pickedFileName} numberOfLines={1}>{pickedFileName}</Text>
                           {pickedFileSize !== null && (
                             <Text style={styles.pickedFileMeta}>{formatFileSize(pickedFileSize)}</Text>
                           )}
@@ -857,64 +892,41 @@ export default function CreateTaskScreen({ navigation }: Props) {
                       </Surface>
                     ) : (
                       <Text style={styles.pickFileHint}>
-                        Files are copied into the app's cache so you can reopen them later.
+                        Tap to choose a file from your device.
                       </Text>
                     )}
                   </>
                 ) : (
-                  <>
-                    <Text variant="titleMedium" style={styles.sectionTitle}>
-                      {newResourceType === 'link' ? 'URL' : 'Your Notes'}
-                    </Text>
-                    <TextInput
-                      value={newResourceUrl}
-                      onChangeText={setNewResourceUrl}
-                      mode="outlined"
-                      placeholder={
-                        newResourceType === 'link' ? 'https://example.com/resource' :
-                        'Write your notes here...'
-                      }
-                      multiline={newResourceType === 'note'}
-                      numberOfLines={newResourceType === 'note' ? 4 : 1}
-                      style={styles.dialogInput}
-                      left={<TextInput.Icon icon={newResourceType === 'link' ? 'web' : 'pencil'} />}
-                    />
-                  </>
-                )}
-              </View>
-
-              {/* Buttons */}
-              <View style={styles.dialogFooter}>
-                <View style={styles.actionButtons}>
-                  <Button
+                  <TextInput
+                    label={newResourceType === 'link' ? 'URL' : 'Your Notes'}
+                    value={newResourceUrl}
+                    onChangeText={setNewResourceUrl}
                     mode="outlined"
-                    onPress={handleCloseResourceDialog}
-                    style={styles.cancelButton}
-                    contentStyle={styles.buttonContent}
-                    labelStyle={styles.cancelLabel}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    mode="contained"
-                    onPress={handleAddResource}
-                    style={styles.addButton}
-                    contentStyle={styles.buttonContent}
-                    labelStyle={styles.addLabel}
-                    disabled={
-                      !newResourceTitle.trim() ||
-                      ((newResourceType === 'document' || newResourceType === 'video') && !newResourceUrl)
-                    }
-                    buttonColor="#667eea"
-                    icon="plus"
-                  >
-                    Add Resource
-                  </Button>
-                </View>
-              </View>
-            </Surface>
-          </View>
-        )}
+                    placeholder={newResourceType === 'link' ? 'https://example.com' : 'Type your notes…'}
+                    multiline={newResourceType === 'note'}
+                    numberOfLines={newResourceType === 'note' ? 4 : 1}
+                    style={styles.dialogInput}
+                    left={<TextInput.Icon icon={newResourceType === 'link' ? 'web' : 'pencil'} />}
+                  />
+                )}
+              </ScrollView>
+            </Dialog.ScrollArea>
+            <Dialog.Actions>
+              <Button onPress={handleCloseResourceDialog}>Cancel</Button>
+              <Button
+                mode="contained"
+                onPress={handleAddResource}
+                disabled={
+                  !newResourceTitle.trim() ||
+                  ((newResourceType === 'document' || newResourceType === 'video') && !newResourceUrl)
+                }
+                buttonColor="#667eea"
+              >
+                Add
+              </Button>
+            </Dialog.Actions>
+          </Dialog>
+        </Portal>
 
         {/* Success Snackbar */}
         <Snackbar
@@ -937,7 +949,34 @@ export default function CreateTaskScreen({ navigation }: Props) {
         </Snackbar>
         </ScrollView>
       </KeyboardAvoidingView>
+
+      {/* In-app video preview */}
+      {videoUrl && <VideoPreviewModal url={videoUrl} onClose={() => setVideoUrl(null)} />}
     </View>
+  );
+}
+
+// ----- In-app video preview modal -----
+function VideoPreviewModal({ url, onClose }: { url: string; onClose: () => void }) {
+  const player = useVideoPlayer(url, (p) => {
+    p.loop = false;
+    p.play();
+  });
+
+  return (
+    <Modal visible animationType="slide" onRequestClose={onClose} transparent={false}>
+      <View style={styles.videoModalContainer}>
+        <View style={styles.videoModalHeader}>
+          <IconButton icon="close" iconColor="#FFFFFF" size={28} onPress={onClose} />
+        </View>
+        <VideoView
+          player={player}
+          style={styles.videoPlayer}
+          allowsFullscreen
+          contentFit="contain"
+        />
+      </View>
+    </Modal>
   );
 }
 
@@ -1066,6 +1105,40 @@ const styles = StyleSheet.create({
   },
   timerWidgetWrap: {
     marginTop: 12,
+  },
+  priorityHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 8,
+  },
+  priorityHelpText: {
+    color: '#D97706',
+    fontSize: 12,
+    flex: 1,
+    textAlign: 'right',
+    marginLeft: 12,
+  },
+  priorityToggleLabel: {
+    fontSize: 12,
+    color: '#6366F1',
+  },
+  aiPriorityCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: '#F5F3FF',
+    marginBottom: 16,
+  },
+  aiPriorityTitle: {
+    color: '#1F2937',
+    fontWeight: '600',
+  },
+  aiPriorityHint: {
+    color: '#6B7280',
+    marginTop: 2,
   },
   // Academic Section Styles
   academicSection: {
@@ -1438,6 +1511,18 @@ const styles = StyleSheet.create({
     fontSize: 12,
     marginTop: 4,
   },
+  resourceDialogV2: { maxHeight: '85%' },
+  resourceDialogScroll: { paddingHorizontal: 0 },
+  resourceDialogContent: { paddingHorizontal: 24, paddingVertical: 8, gap: 8 },
+  resourceTypeLabel: { color: '#6B7280', fontWeight: '600', marginBottom: 4 },
+  videoModalContainer: { flex: 1, backgroundColor: '#000000' },
+  videoModalHeader: {
+    paddingTop: 40,
+    paddingHorizontal: 8,
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  videoPlayer: { flex: 1 },
 
   // Footer with Actions
   dialogFooter: {
