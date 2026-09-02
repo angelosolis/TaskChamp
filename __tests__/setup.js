@@ -86,3 +86,50 @@ jest.mock('../src/services/geminiService', () => ({
 
 // Silence all console.warn in tests to keep output clean
 jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+// Mock expo-document-picker
+jest.mock('expo-document-picker', () => ({
+  getDocumentAsync: jest.fn(() => Promise.resolve({ canceled: true, assets: null })),
+}));
+
+// Mock expo-sharing
+jest.mock('expo-sharing', () => ({
+  isAvailableAsync: jest.fn(() => Promise.resolve(true)),
+  shareAsync: jest.fn(() => Promise.resolve()),
+}));
+
+// Mock expo-video
+jest.mock('expo-video', () => ({
+  VideoView: 'VideoView',
+  useVideoPlayer: jest.fn(() => ({ play: jest.fn(), pause: jest.fn() })),
+}));
+
+// Mock expo-print (PDF generation for the analytics report)
+jest.mock('expo-print', () => ({
+  printToFileAsync: jest.fn(() =>
+    Promise.resolve({ uri: 'file:///cache/report.pdf', numberOfPages: 1 })
+  ),
+  printAsync: jest.fn(() => Promise.resolve()),
+}));
+
+// Mock expo-file-system (SDK 54 File / Paths API)
+jest.mock('expo-file-system', () => {
+  class File {
+    constructor(...parts) {
+      this.uri = parts
+        .map((p) => (typeof p === 'string' ? p : p && p.uri) || '')
+        .filter(Boolean)
+        .join('/');
+      this.exists = false;
+    }
+    move() {}
+    copy() {}
+    delete() {}
+  }
+  class Directory extends File {}
+  return {
+    File,
+    Directory,
+    Paths: { cache: { uri: 'file:///cache' }, document: { uri: 'file:///documents' } },
+  };
+});

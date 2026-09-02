@@ -1,12 +1,13 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { View, StyleSheet, ScrollView, Dimensions } from 'react-native';
-import { Text, Card, ProgressBar, Chip } from 'react-native-paper';
+import { Text, Card, ProgressBar, Chip, Button, Snackbar } from 'react-native-paper';
 import { MaterialCommunityIcons, MaterialIcons } from '@expo/vector-icons';
 import { StackScreenProps } from '@react-navigation/stack';
 import ModernHeader from '../components/ModernHeader';
 
 import { useAppSelector } from '../store/store';
 import { MainStackParamList, Task } from '../types';
+import { exportReportPdf } from '../services/reportService';
 
 type Props = StackScreenProps<MainStackParamList, 'Analytics'>;
 
@@ -15,6 +16,33 @@ const { width } = Dimensions.get('window');
 export default function AnalyticsScreen({ navigation }: Props) {
   const { tasks } = useAppSelector(state => state.tasks);
   const { courses } = useAppSelector(state => state.academic);
+  const { user } = useAppSelector(state => state.auth);
+
+  const [exporting, setExporting] = useState(false);
+  const [notice, setNotice] = useState('');
+
+  const handleGenerateReport = async () => {
+    if (exporting) return;
+    setExporting(true);
+    try {
+      const result = await exportReportPdf({
+        tasks,
+        courses,
+        studentName: user?.name,
+      });
+      setNotice(
+        result.status === 'shared'
+          ? `Report ready: ${result.fileName}`
+          : `Report saved to ${result.uri}`
+      );
+    } catch (e) {
+      setNotice(
+        e instanceof Error ? `Could not generate report: ${e.message}` : 'Could not generate report.'
+      );
+    } finally {
+      setExporting(false);
+    }
+  };
 
   const stats = useMemo(() => {
     const total = tasks.length;
@@ -122,6 +150,22 @@ export default function AnalyticsScreen({ navigation }: Props) {
         gradient={['#F59E0B', '#D97706']}
         showBackButton
         onBackPress={() => navigation.goBack()}
+        rightElement={
+          <Button
+            mode="contained"
+            compact
+            icon="file-download-outline"
+            onPress={handleGenerateReport}
+            loading={exporting}
+            disabled={exporting || tasks.length === 0}
+            buttonColor="#FFFFFF"
+            textColor="#B45309"
+            style={styles.reportButton}
+            labelStyle={styles.reportButtonLabel}
+          >
+            {exporting ? 'Generating' : 'Report'}
+          </Button>
+        }
       />
 
       <ScrollView contentContainerStyle={styles.content}>
@@ -334,7 +378,30 @@ export default function AnalyticsScreen({ navigation }: Props) {
           </Card>
         )}
 
+        {tasks.length > 0 && (
+          <Button
+            mode="contained"
+            icon="file-pdf-box"
+            onPress={handleGenerateReport}
+            loading={exporting}
+            disabled={exporting}
+            buttonColor="#D97706"
+            style={styles.generateButton}
+            contentStyle={styles.generateButtonContent}
+          >
+            {exporting ? 'Generating report...' : 'Generate Report'}
+          </Button>
+        )}
+
       </ScrollView>
+
+      <Snackbar
+        visible={notice.length > 0}
+        onDismiss={() => setNotice('')}
+        duration={5000}
+      >
+        {notice}
+      </Snackbar>
     </View>
   );
 }
@@ -342,6 +409,10 @@ export default function AnalyticsScreen({ navigation }: Props) {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F8FAFC' },
   content: { padding: 16, paddingTop: 8, paddingBottom: 24 },
+  reportButton: { borderRadius: 20 },
+  reportButtonLabel: { fontSize: 12, fontWeight: 'bold' },
+  generateButton: { borderRadius: 12, marginTop: 4, marginBottom: 8 },
+  generateButtonContent: { paddingVertical: 6 },
   summaryRow: { flexDirection: 'row', gap: 8, marginBottom: 16 },
   deadlineCard: { marginBottom: 16, elevation: 2, borderRadius: 12 },
   deadlineRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },

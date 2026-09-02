@@ -1,0 +1,323 @@
+STUDENT USE CASES — SUB USE CASE / «INCLUDE» DECOMPOSITION
+================================================================================
+Scope of this document
+----------------------
+Panel feedback asked for the sub use cases (the «include» relationships) behind
+three student use cases:
+
+    - View Dashboard        -> what does it include?
+    - View AI Insights      -> include "Display ..."
+    - Manage Kanban Board   -> include "Display ..."
+
+Those three are documented in full below, plus UC-S4 Generate Report, which was
+added in response to the same review session.
+
+Notation
+--------
+    UC-Sn         Student-facing use case
+    SUB-Sn.x      Sub use case, pulled in by an «include» relationship
+    «include»     Base use case ALWAYS executes the sub use case. It is not
+                  optional and it is not a separate user decision.
+    «extend»      Optional behaviour, only under the stated condition.
+
+For the diagram: every SUB below is its own oval, with a dashed arrow pointing
+FROM the base use case TO the sub use case, labelled «include».
+
+
+ACTORS
+------
+- Student            UCLM student with role = 'student' and status = 'approved'
+- System             TaskChamp app + Supabase backend
+- Task AI            Gemini-backed insight generator (external service)
+
+
+================================================================================
+UC-S1 — View Dashboard
+================================================================================
+Actor:        Student
+Precondition: Student is logged in and approved. Tasks have been fetched into
+              the Redux store.
+Trigger:      Student opens the app, or taps the Dashboard tab.
+
+Includes (all four run on every dashboard render):
+    «include» SUB-S1.1  Display Progress Summary
+    «include» SUB-S1.2  Display Smart Insights
+    «include» SUB-S1.3  Display Recent Tasks
+    «include» SUB-S1.4  Display Quick Actions
+
+Main flow:
+  1. System reads the student's tasks from the store.
+  2. System runs SUB-S1.1 to compute and show completion progress.
+  3. System runs SUB-S1.2 to derive locally-computed insights.
+  4. System runs SUB-S1.3 to list the most urgent open tasks.
+  5. System runs SUB-S1.4 to render the navigation shortcuts.
+  6. Student may tap any card to navigate deeper.
+
+Postcondition: Student sees a single-screen summary of their workload.
+
+--------------------------------------------------------------------------------
+SUB-S1.1 — Display Progress Summary                              «include»
+--------------------------------------------------------------------------------
+  1. System counts total tasks and completed tasks.
+  2. System computes completion percentage = completed / total.
+  3. System renders the percentage ring and the progress bar.
+  4. If total = 0, System shows 0% rather than dividing by zero.
+
+--------------------------------------------------------------------------------
+SUB-S1.2 — Display Smart Insights                                «include»
+--------------------------------------------------------------------------------
+  1. System scans tasks for overdue items, items due today, and high-priority
+     items still pending.
+  2. System renders one insight row per condition that is met.
+  3. If no condition is met, System shows an "all clear" state.
+
+  NOTE: These insights are computed on-device from the task list. They are NOT
+  the Task AI output — that is UC-S2. Keep the two separate on the diagram.
+
+--------------------------------------------------------------------------------
+SUB-S1.3 — Display Recent Tasks                                  «include»
+--------------------------------------------------------------------------------
+  1. System filters out completed tasks.
+  2. System sorts the remainder, high priority first, then oldest created.
+  3. System takes the first 4 and renders them as task cards.
+  4. Selecting a card navigates to Task Detail.
+
+--------------------------------------------------------------------------------
+SUB-S1.4 — Display Quick Actions                                 «include»
+--------------------------------------------------------------------------------
+  1. System renders shortcut tiles: Create Task, Kanban Board, All Tasks,
+     AI Insights, Academic Hub.
+  2. Each tile dispatches a navigation action; none of them mutate data.
+
+
+================================================================================
+UC-S2 — View AI Insights
+================================================================================
+Actor:        Student, Task AI
+Precondition: Student is logged in. A Gemini API key is configured
+              (EXPO_PUBLIC_GEMINI_API_KEY).
+Trigger:      Student taps "AI Insights" from the dashboard quick actions.
+
+Includes (every one runs as part of opening the screen):
+    «include» SUB-S2.1  Request AI Bundle
+    «include» SUB-S2.2  Display Study Tip
+    «include» SUB-S2.3  Display AI Insights List
+    «include» SUB-S2.4  Display Task Recommendations
+    «include» SUB-S2.5  Display Quick Statistics
+    «include» SUB-S2.6  Display Priority Distribution
+
+Main flow:
+  1. Screen mounts and runs SUB-S2.1 to fetch one combined AI payload.
+  2. While the request is in flight, System shows loading placeholders.
+  3. On success, System runs SUB-S2.2 through SUB-S2.6 to render each section.
+  4. Student may pull-to-refresh, which re-runs SUB-S2.1.
+
+Alternative:
+  1a. No API key / network failure / quota exceeded → System catches the error
+      and shows "Task AI is unavailable right now." The statistics sections
+      (SUB-S2.5, SUB-S2.6) still render, because they are computed locally.
+
+Postcondition: Student sees AI-generated guidance alongside local statistics.
+
+--------------------------------------------------------------------------------
+SUB-S2.1 — Request AI Bundle                                     «include»
+--------------------------------------------------------------------------------
+  1. System serialises the student's tasks into a prompt.
+  2. System calls Task AI once and receives insights, recommendations and a
+     study tip together in a single bundle.
+  3. System stores each part in screen state.
+
+  NOTE: This is deliberately ONE call, not three. On the diagram it is a single
+  sub use case, and Task AI is the actor on the far side of it.
+
+--------------------------------------------------------------------------------
+SUB-S2.2 — Display Study Tip                                     «include»
+--------------------------------------------------------------------------------
+  1. System renders the tip string returned in the bundle.
+  2. If the tip is empty, the card is hidden rather than shown blank.
+
+--------------------------------------------------------------------------------
+SUB-S2.3 — Display AI Insights List                              «include»
+--------------------------------------------------------------------------------
+  1. System renders one card per insight, each with its type icon and message.
+
+--------------------------------------------------------------------------------
+SUB-S2.4 — Display Task Recommendations                          «include»
+--------------------------------------------------------------------------------
+  1. System renders the recommended next tasks in the order Task AI returned.
+  2. Selecting one navigates to that task's detail screen.
+
+--------------------------------------------------------------------------------
+SUB-S2.5 — Display Quick Statistics                              «include»
+--------------------------------------------------------------------------------
+  1. System counts total / completed / pending / overdue from the local store.
+  2. System renders them as a statistics grid.
+  3. Runs with no network dependency.
+
+--------------------------------------------------------------------------------
+SUB-S2.6 — Display Priority Distribution                         «include»
+--------------------------------------------------------------------------------
+  1. System groups tasks by priority (high / medium / low).
+  2. System renders the counts as a proportional bar per priority.
+
+
+================================================================================
+UC-S3 — Manage Kanban Board
+================================================================================
+Actor:        Student
+Precondition: Student is logged in. Tasks are loaded.
+Trigger:      Student taps "Kanban Board" from the dashboard or the task list.
+
+Includes:
+    «include» SUB-S3.1  Display Board Summary
+    «include» SUB-S3.2  Display Columns
+    «include» SUB-S3.3  Display Task Card
+    «include» SUB-S3.4  Move Task Between Columns
+
+Extends:
+    «extend»  EXT-S3.1  Delete Task From Board   (only if Student confirms)
+
+Main flow:
+  1. System partitions tasks by status into To Do, In Progress, and Completed.
+  2. System runs SUB-S3.1 to render the counters above the board.
+  3. System runs SUB-S3.2 to render the three columns.
+  4. Within each column, System runs SUB-S3.3 for every visible task.
+  5. Student moves a task, which runs SUB-S3.4.
+
+Postcondition: Board reflects the current status of every task, and any move is
+persisted.
+
+--------------------------------------------------------------------------------
+SUB-S3.1 — Display Board Summary                                 «include»
+--------------------------------------------------------------------------------
+  1. System counts completed tasks, in-progress tasks, and overdue tasks that
+     are not yet completed.
+  2. System renders the three counters as a summary strip.
+
+--------------------------------------------------------------------------------
+SUB-S3.2 — Display Columns                                       «include»
+--------------------------------------------------------------------------------
+  1. System builds three columns keyed on task status:
+       - 'to-do'        To Do
+       - 'in-progress'  In Progress
+       - 'completed'    Completed
+  2. Each column is capped at a maximum number of rendered cards to keep the
+     board scrollable and responsive.
+  3. Each column header shows its own task count.
+
+--------------------------------------------------------------------------------
+SUB-S3.3 — Display Task Card                                     «include»
+--------------------------------------------------------------------------------
+  1. System renders the task title, priority badge, and due date.
+  2. If the due date has passed and the task is not completed, System marks the
+     card as overdue.
+  3. System renders a move control for each status the task is NOT currently in.
+
+--------------------------------------------------------------------------------
+SUB-S3.4 — Move Task Between Columns                             «include»
+--------------------------------------------------------------------------------
+  1. Student selects a destination status on a task card.
+  2. System dispatches a status update for that task.
+  3. System persists the new status to Supabase.
+  4. Board re-renders with the task in its new column.
+
+  Alternative:
+  3a. Persistence fails → the board is only updated once Supabase confirms the
+      write, so the task simply stays in its original column and System records
+      the error. There is no optimistic move to undo.
+
+--------------------------------------------------------------------------------
+EXT-S3.1 — Delete Task From Board                                «extend»
+--------------------------------------------------------------------------------
+  Condition: Student chooses Delete on a task card.
+  1. System asks for confirmation.
+  2. On confirm, System deletes the task and removes it from the board.
+  3. On cancel, nothing changes.
+
+
+================================================================================
+UC-S4 — Generate Report
+================================================================================
+Actor:        Student
+Precondition: Student is logged in and has at least one task.
+Trigger:      Student taps "Generate Report" on the Analytics screen.
+
+Includes:
+    «include» SUB-S4.1  Compute Report Data
+    «include» SUB-S4.2  Render Report Document
+    «include» SUB-S4.3  Export / Share Document
+
+Main flow:
+  1. Student opens Analytics and taps Generate Report.
+  2. System runs SUB-S4.1 to compute the reported figures.
+  3. System runs SUB-S4.2 to lay the figures out as a printable document.
+  4. System runs SUB-S4.3 to produce a PDF and hand it to the share sheet.
+  5. Student saves the PDF, or sends it to another app.
+
+Alternative:
+  4a. Sharing is unavailable on the device → System still writes the PDF and
+      reports where it was saved.
+  4b. Rendering fails → System shows the error and leaves no partial file in
+      front of the Student.
+
+Postcondition: A dated PDF report exists and has been offered to the Student.
+
+--------------------------------------------------------------------------------
+SUB-S4.1 — Compute Report Data                                   «include»
+--------------------------------------------------------------------------------
+  1. System counts total / completed / pending / overdue tasks.
+  2. System counts tasks completed after their due date (late completions).
+  3. System computes completion rate and on-time rate.
+  4. System computes a per-subject breakdown for every subject that has tasks.
+
+  NOTE: This is the same computation the Analytics cards display, so the printed
+  report and the on-screen figures cannot disagree.
+
+--------------------------------------------------------------------------------
+SUB-S4.2 — Render Report Document                                «include»
+--------------------------------------------------------------------------------
+  1. System composes a document containing:
+       - header with the student's name and the generation timestamp
+       - summary statistics
+       - performance by subject
+       - overdue task table
+       - full task table
+  2. All task and subject text is escaped before being placed in the document.
+
+--------------------------------------------------------------------------------
+SUB-S4.3 — Export / Share Document                               «include»
+--------------------------------------------------------------------------------
+  1. System converts the rendered document to PDF.
+  2. System names the file TaskChamp-Report-YYYY-MM-DD.pdf.
+  3. System opens the platform share sheet with the PDF attached.
+
+
+================================================================================
+DIAGRAM CHECKLIST
+================================================================================
+Ovals to draw, and the dashed «include» arrows between them:
+
+    View Dashboard --------«include»--> Display Progress Summary
+                   --------«include»--> Display Smart Insights
+                   --------«include»--> Display Recent Tasks
+                   --------«include»--> Display Quick Actions
+
+    View AI Insights ------«include»--> Request AI Bundle
+                     ------«include»--> Display Study Tip
+                     ------«include»--> Display AI Insights List
+                     ------«include»--> Display Task Recommendations
+                     ------«include»--> Display Quick Statistics
+                     ------«include»--> Display Priority Distribution
+
+    Manage Kanban Board ---«include»--> Display Board Summary
+                        ---«include»--> Display Columns
+                        ---«include»--> Display Task Card
+                        ---«include»--> Move Task Between Columns
+                        <--«extend»---- Delete Task From Board
+
+    Generate Report -------«include»--> Compute Report Data
+                    -------«include»--> Render Report Document
+                    -------«include»--> Export / Share Document
+
+Arrow direction reminder: «include» points from the BASE use case to the SUB use
+case. «extend» points from the EXTENDING use case back to the base.

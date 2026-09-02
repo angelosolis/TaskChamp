@@ -16,6 +16,7 @@ jest.mock('../src/store/store', () => ({
   useAppSelector: (selector: any) => {
     try {
       return selector({
+        auth: { user: { name: 'Angelo Solis', email: 'angelo@email.com' }, isLoading: false, error: null },
         tasks: { tasks: (global as any).__analyticsTasks || [] },
         academic: {
           courses: [
