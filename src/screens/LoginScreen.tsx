@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
 import { Text, TextInput, Button, Card, Snackbar, ActivityIndicator } from 'react-native-paper';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { StackScreenProps } from '@react-navigation/stack';
 
 import { useAppDispatch, useAppSelector } from '../store/store';
 import { loginUser, clearError } from '../store/slices/authSlice';
 import { RootStackParamList } from '../types';
+import AppLogo from '../components/AppLogo';
 
 type Props = StackScreenProps<RootStackParamList, 'Login'>;
 
@@ -41,7 +41,7 @@ export default function LoginScreen({ navigation }: Props) {
     >
       <ScrollView contentContainerStyle={styles.scrollContainer}>
         <View style={styles.header}>
-          <MaterialCommunityIcons name="clipboard-text" size={64} color="#2E3A59" />
+          <AppLogo size={88} />
           <Text variant="headlineMedium" style={styles.title}>
             TaskChamp
           </Text>

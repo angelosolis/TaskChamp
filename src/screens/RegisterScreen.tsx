@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { View, StyleSheet, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
 import { Text, TextInput, Button, Card, Snackbar, ActivityIndicator, Menu, Surface } from 'react-native-paper';
-import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { StackScreenProps } from '@react-navigation/stack';
 
 import { useAppDispatch, useAppSelector } from '../store/store';
@@ -9,6 +8,7 @@ import { registerUser, clearError } from '../store/slices/authSlice';
 import { loadPrograms } from '../store/slices/programsSlice';
 import { RootStackParamList, EDUCATION_LEVELS } from '../types';
 import { useMenu } from '../hooks/useMenu';
+import AppLogo from '../components/AppLogo';
 
 type Props = StackScreenProps<RootStackParamList, 'Register'>;
 
@@ -73,7 +73,7 @@ export default function RegisterScreen({ navigation }: Props) {
     >
       <ScrollView contentContainerStyle={styles.scrollContainer}>
         <View style={styles.header}>
-          <MaterialCommunityIcons name="clipboard-text" size={64} color="#2E3A59" />
+          <AppLogo size={88} />
           <Text variant="headlineMedium" style={styles.title}>
             Join TaskChamp
           </Text>
