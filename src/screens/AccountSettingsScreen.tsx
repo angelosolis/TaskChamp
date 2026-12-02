@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
-import { Text, Card, TextInput, Button, Avatar, Snackbar, Switch, Divider, ActivityIndicator } from 'react-native-paper';
+import { Text, Card, TextInput, Button, Avatar, Snackbar, Switch, Divider, ActivityIndicator, Dialog, Portal } from 'react-native-paper';
 import { StackScreenProps } from '@react-navigation/stack';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -10,6 +10,7 @@ import { useAppDispatch, useAppSelector } from '../store/store';
 import { MainStackParamList } from '../types';
 import { loadUser } from '../store/slices/authSlice';
 import { notificationService } from '../services/notificationService';
+import { supabase } from '../services/supabase';
 import * as Notifications from 'expo-notifications';
 
 type Props = StackScreenProps<MainStackParamList, 'AccountSettings'>;
@@ -25,6 +26,40 @@ export default function AccountSettingsScreen({ navigation }: Props) {
   const [isSaving, setIsSaving] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [snackMsg, setSnackMsg] = useState('');
+
+  // Change Password dialog state
+  const [pwdDialogOpen, setPwdDialogOpen] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [pwdShow, setPwdShow] = useState(false);
+  const [pwdSaving, setPwdSaving] = useState(false);
+
+  const handleChangePassword = async () => {
+    if (newPassword.length < 6) {
+      setSnackMsg('Password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setSnackMsg('Passwords do not match.');
+      return;
+    }
+    setPwdSaving(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+      if (error) {
+        setSnackMsg(error.message);
+        return;
+      }
+      setSnackMsg('Password updated successfully.');
+      setPwdDialogOpen(false);
+      setNewPassword('');
+      setConfirmPassword('');
+    } catch (e: any) {
+      setSnackMsg(e?.message || 'Could not update password.');
+    } finally {
+      setPwdSaving(false);
+    }
+  };
 
   const testNotification = async (type: 'immediate' | '5sec' | 'event') => {
     setIsTesting(true);
@@ -150,6 +185,17 @@ export default function AccountSettingsScreen({ navigation }: Props) {
             >
               Save Changes
             </Button>
+
+            <Divider style={{ marginVertical: 12 }} />
+
+            <Button
+              mode="outlined"
+              onPress={() => setPwdDialogOpen(true)}
+              icon="lock-reset"
+              style={styles.saveButton}
+            >
+              Change Password
+            </Button>
           </Card.Content>
         </Card>
 
@@ -257,6 +303,58 @@ export default function AccountSettingsScreen({ navigation }: Props) {
       >
         {snackMsg}
       </Snackbar>
+
+      <Portal>
+        <Dialog visible={pwdDialogOpen} onDismiss={() => setPwdDialogOpen(false)}>
+          <Dialog.Title>Change Password</Dialog.Title>
+          <Dialog.Content>
+            <View style={{ gap: 8 }}>
+              <TextInput
+                label="New Password"
+                value={newPassword}
+                onChangeText={setNewPassword}
+                mode="outlined"
+                secureTextEntry={!pwdShow}
+                autoComplete="password-new"
+                right={
+                  <TextInput.Icon
+                    icon={pwdShow ? 'eye-off' : 'eye'}
+                    onPress={() => setPwdShow((v) => !v)}
+                  />
+                }
+              />
+              <TextInput
+                label="Confirm Password"
+                value={confirmPassword}
+                onChangeText={setConfirmPassword}
+                mode="outlined"
+                secureTextEntry={!pwdShow}
+                autoComplete="password-new"
+                error={!!confirmPassword && newPassword !== confirmPassword}
+              />
+              <Text variant="bodySmall" style={{ color: '#6B7280' }}>
+                Must be at least 6 characters.
+              </Text>
+            </View>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setPwdDialogOpen(false)} disabled={pwdSaving}>Cancel</Button>
+            <Button
+              mode="contained"
+              buttonColor="#6366F1"
+              onPress={handleChangePassword}
+              loading={pwdSaving}
+              disabled={
+                pwdSaving ||
+                newPassword.length < 6 ||
+                newPassword !== confirmPassword
+              }
+            >
+              Update
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
     </View>
   );
 }

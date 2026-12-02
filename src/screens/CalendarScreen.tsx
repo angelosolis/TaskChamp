@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, StyleSheet, ScrollView, Modal, Platform } from 'react-native';
 import { Text, Card, FAB, Chip, Button, TextInput, IconButton } from 'react-native-paper';
 import { Calendar, DateData } from 'react-native-calendars';
@@ -8,7 +8,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 
 import ModernHeader from '../components/ModernHeader';
 import { useAppDispatch, useAppSelector } from '../store/store';
-import { loadEvents, setSelectedDate, createEvent, deleteEvent } from '../store/slices/calendarSlice';
+import { loadEvents, setSelectedDate, createEvent, deleteEvent, updateEvent } from '../store/slices/calendarSlice';
 import { MainTabParamList, CalendarEvent, Task } from '../types';
 import { useNotification } from '../components/NotificationProvider';
 import { notificationService } from '../services/notificationService';
@@ -30,6 +30,7 @@ export default function CalendarScreen({ navigation }: Props) {
   const { showSuccess, showError } = useNotification();
 
   const [modalVisible, setModalVisible] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [type, setType] = useState<EventType>('event');
   const [location, setLocation] = useState('');
@@ -45,11 +46,22 @@ export default function CalendarScreen({ navigation }: Props) {
   }, [dispatch]);
 
   const openModal = (presetType: EventType = 'event') => {
+    setEditingId(null);
     setType(presetType);
     setTitle('');
     setLocation('');
     setStartTime('');
     setEndTime('');
+    setModalVisible(true);
+  };
+
+  const openEditModal = (event: CalendarEvent) => {
+    setEditingId(event.id);
+    setType(event.type);
+    setTitle(event.title);
+    setLocation(event.location || '');
+    setStartTime(event.startTime || '');
+    setEndTime(event.endTime || '');
     setModalVisible(true);
   };
 
@@ -59,8 +71,8 @@ export default function CalendarScreen({ navigation }: Props) {
       return;
     }
     try {
-      await notificationService.initialize();
-      const newEvent = await dispatch(createEvent({
+      try { await notificationService.initialize(); } catch { /* non-blocking */ }
+      const payload = {
         title: title.trim(),
         type,
         startDate: selectedDate,
@@ -68,34 +80,52 @@ export default function CalendarScreen({ navigation }: Props) {
         startTime: startTime || undefined,
         endTime: endTime || undefined,
         location: location.trim() || undefined,
-      })).unwrap();
-      // Schedule notification for this event
-      await notificationService.scheduleEventNotification(
-        newEvent,
-        startTime ? startTimeDate : undefined,
-      );
-      showSuccess('Event Added!', `"${title}" saved — you'll be notified!`);
+      };
+      let saved;
+      if (editingId) {
+        saved = await dispatch(updateEvent({ id: editingId, updates: payload })).unwrap();
+        showSuccess('Event Updated!', `"${title}" saved.`);
+      } else {
+        saved = await dispatch(createEvent(payload)).unwrap();
+        showSuccess('Event Added!', `"${title}" saved — you'll be notified!`);
+      }
+      try {
+        await notificationService.scheduleEventNotification(
+          saved,
+          startTime ? startTimeDate : undefined,
+        );
+      } catch { /* non-blocking */ }
       setModalVisible(false);
-    } catch {
-      showError('Error', 'Could not save event.');
+      setEditingId(null);
+    } catch (e: any) {
+      showError('Could not save event', e?.message || 'Unknown error.');
     }
   };
 
   const handleDelete = async (id: string, eventTitle: string) => {
+    // Cancel any scheduled notification — but don't let a notification error
+    // block the actual delete.
+    try { await notificationService.cancelEventNotification(id); } catch { /* ignore */ }
     try {
-      await notificationService.cancelEventNotification(id);
       await dispatch(deleteEvent(id)).unwrap();
       showSuccess('Deleted', `"${eventTitle}" removed.`);
-    } catch {
-      showError('Error', 'Could not delete event.');
+    } catch (e: any) {
+      showError('Could not delete event', e?.message || 'Unknown error.');
     }
+  };
+
+  // Postgres TIME column accepts HH:MM in 24h format. Forcing it explicitly.
+  const formatTime24h = (date: Date) => {
+    const hh = String(date.getHours()).padStart(2, '0');
+    const mm = String(date.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
   };
 
   const onStartTimeChange = (_: any, date?: Date) => {
     setShowStartPicker(Platform.OS === 'ios');
     if (date) {
       setStartTimeDate(date);
-      setStartTime(date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      setStartTime(formatTime24h(date));
     }
   };
 
@@ -103,7 +133,7 @@ export default function CalendarScreen({ navigation }: Props) {
     setShowEndPicker(Platform.OS === 'ios');
     if (date) {
       setEndTimeDate(date);
-      setEndTime(date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }));
+      setEndTime(formatTime24h(date));
     }
   };
 
@@ -116,19 +146,27 @@ export default function CalendarScreen({ navigation }: Props) {
   const getPriorityColor = (p: Task['priority']) =>
     ({ high: '#EF4444', medium: '#F59E0B', low: '#10B981' }[p] || '#6B7280');
 
-  const getMarkedDates = () => {
+  // Memoize: with many tasks/events this was rebuilt on every render. Also
+  // cap dots per date — react-native-calendars multi-dot has been known to
+  // crash on Android when a single date has dozens of dots.
+  const MAX_DOTS_PER_DATE = 4;
+  const markedDates = useMemo(() => {
     const marked: any = {};
+    const pushDot = (date: string, color: string) => {
+      if (!marked[date]) marked[date] = { dots: [] };
+      if (marked[date].dots.length < MAX_DOTS_PER_DATE) {
+        marked[date].dots.push({ color });
+      }
+    };
     tasks.forEach(task => {
       if (task.dueDate) {
         const date = task.dueDate.split('T')[0];
-        if (!marked[date]) marked[date] = { dots: [] };
-        marked[date].dots.push({ color: task.completed ? '#10B981' : task.priority === 'high' ? '#EF4444' : '#F59E0B' });
+        pushDot(date, task.completed ? '#10B981' : task.priority === 'high' ? '#EF4444' : '#F59E0B');
       }
     });
     events.forEach(event => {
       const date = event.startDate.split('T')[0];
-      if (!marked[date]) marked[date] = { dots: [] };
-      marked[date].dots.push({ color: getEventColor(event.type) });
+      pushDot(date, getEventColor(event.type));
     });
     if (marked[selectedDate]) {
       marked[selectedDate].selected = true;
@@ -137,7 +175,7 @@ export default function CalendarScreen({ navigation }: Props) {
       marked[selectedDate] = { selected: true, selectedColor: '#667eea' };
     }
     return marked;
-  };
+  }, [tasks, events, selectedDate]);
 
   const selectedDateEvents = events.filter(e => e.startDate.split('T')[0] === selectedDate);
   const selectedDateTasks = tasks.filter(t => t.dueDate && t.dueDate.split('T')[0] === selectedDate);
@@ -161,7 +199,7 @@ export default function CalendarScreen({ navigation }: Props) {
           <Calendar
             onDayPress={(day: DateData) => dispatch(setSelectedDate(day.dateString))}
             markingType="multi-dot"
-            markedDates={getMarkedDates()}
+            markedDates={markedDates}
             theme={{
               backgroundColor: '#FFFFFF', calendarBackground: '#FFFFFF',
               textSectionTitleColor: '#2E3A59', selectedDayBackgroundColor: '#667eea',
@@ -222,6 +260,7 @@ export default function CalendarScreen({ navigation }: Props) {
                   <View style={styles.eventHeader}>
                     <MaterialCommunityIcons name={getEventIcon(event.type)} size={20} color={getEventColor(event.type)} />
                     <Text variant="bodyMedium" style={styles.eventTitle}>{event.title}</Text>
+                    <IconButton icon="pencil-outline" size={16} iconColor="#6366F1" onPress={() => openEditModal(event)} style={styles.deleteBtn} />
                     <IconButton icon="delete-outline" size={16} iconColor="#9CA3AF" onPress={() => handleDelete(event.id, event.title)} style={styles.deleteBtn} />
                   </View>
                   {event.startTime && (
@@ -299,7 +338,9 @@ export default function CalendarScreen({ navigation }: Props) {
           <View style={styles.modalContainer}>
             <View style={styles.modalHeader}>
               <Text variant="titleLarge" style={styles.modalTitle}>
-                {type === 'class' ? 'Add Class' : type === 'exam' ? 'Add Exam' : type === 'reminder' ? 'Add Reminder' : 'Add Event'}
+                {editingId
+                  ? 'Edit Event'
+                  : type === 'class' ? 'Add Class' : type === 'exam' ? 'Add Exam' : type === 'reminder' ? 'Add Reminder' : 'Add Event'}
               </Text>
               <IconButton icon="close" size={20} onPress={() => setModalVisible(false)} />
             </View>

@@ -6,6 +6,7 @@ export interface User {
   course?: string;          // degree program code (e.g. 'BSCS')
   educationLevel?: string;  // '1st year' / '2nd year' / 'Master\'s' / etc.
   role?: 'student' | 'admin';
+  status?: 'pending' | 'approved' | 'rejected';
 }
 
 export interface Program {

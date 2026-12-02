@@ -15,6 +15,7 @@ import { inAppAlertService } from '../services/inAppAlertService';
 import { useNotification } from '../components/NotificationProvider';
 import { supabase } from '../services/supabase';
 import AdminNavigator from './AdminNavigator';
+import PendingApprovalScreen from '../screens/PendingApprovalScreen';
 
 // Screens
 import LoginScreen from '../screens/LoginScreen';
@@ -181,6 +182,7 @@ function MainTabNavigator() {
 export default function AppNavigator() {
   const { isAuthenticated, user } = useAppSelector((state) => state.auth);
   const dispatch = useAppDispatch();
+  const { showSuccess } = useNotification();
 
   useEffect(() => {
     dispatch(loadUser());
@@ -198,13 +200,40 @@ export default function AppNavigator() {
     };
   }, [dispatch]);
 
+  // Student-side realtime: notify when their pending registration gets approved
+  useEffect(() => {
+    if (!user?.id || user.role === 'admin') return;
+    const channel = supabase
+      .channel(`profile-watch-${user.id}`)
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'profiles', filter: `id=eq.${user.id}` },
+        (payload) => {
+          const next = payload.new as { status?: string };
+          if (next.status === 'approved' && user.status !== 'approved') {
+            showSuccess('🎉 Account approved!', 'Welcome to TaskChamp.');
+            dispatch(loadUser());
+          } else if (next.status === 'rejected' && user.status !== 'rejected') {
+            dispatch(loadUser());
+          }
+        }
+      )
+      .subscribe();
+    return () => { supabase.removeChannel(channel); };
+  }, [user?.id, user?.role, user?.status, dispatch, showSuccess]);
+
   const isAdmin = user?.role === 'admin';
+  // Students must be admin-approved before they can access the app
+  const studentNotApproved =
+    isAuthenticated && !isAdmin && user?.status && user.status !== 'approved';
 
   return (
     <NavigationContainer>
       <RootStack.Navigator screenOptions={{ headerShown: false }}>
         {isAuthenticated ? (
-          isAdmin ? (
+          studentNotApproved ? (
+            <RootStack.Screen name="MainTabs" component={PendingApprovalScreen} />
+          ) : isAdmin ? (
             <RootStack.Screen name="MainTabs" component={AdminNavigator} />
           ) : (
             <RootStack.Screen name="MainTabs" component={MainTabNavigator} />

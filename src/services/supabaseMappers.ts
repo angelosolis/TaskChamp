@@ -21,7 +21,7 @@ export const taskRowToTask = (row: TaskRow, resources: ResourceRow[] = []): Task
   updatedAt: row.updated_at,
 
   isAcademic: row.is_academic,
-  courseId: row.course_id ?? undefined,
+  courseId: row.subject_id ?? undefined,
   taskType: row.task_type,
   estimatedTime: row.estimated_time ?? undefined,
   actualTime: row.actual_time ?? undefined,
@@ -45,7 +45,7 @@ export const taskToInsertRow = (task: Partial<Task>, userId: string): Partial<Ta
   category: task.category ?? null,
   due_date: task.dueDate ?? null,
   is_academic: task.isAcademic ?? true,
-  course_id: task.courseId ?? null,
+  subject_id: task.courseId ?? null,
   task_type: task.taskType ?? 'other',
   estimated_time: task.estimatedTime ?? null,
   actual_time: task.actualTime ?? null,
@@ -67,7 +67,7 @@ export const taskToUpdateRow = (updates: Partial<Task>): Partial<TaskRow> => {
   if (updates.category !== undefined)         out.category = updates.category ?? null;
   if (updates.dueDate !== undefined)          out.due_date = updates.dueDate ?? null;
   if (updates.isAcademic !== undefined)       out.is_academic = updates.isAcademic;
-  if (updates.courseId !== undefined)         out.course_id = updates.courseId ?? null;
+  if (updates.courseId !== undefined)         out.subject_id = updates.courseId ?? null;
   if (updates.taskType !== undefined)         out.task_type = updates.taskType;
   if (updates.estimatedTime !== undefined)    out.estimated_time = updates.estimatedTime ?? null;
   if (updates.actualTime !== undefined)       out.actual_time = updates.actualTime ?? null;

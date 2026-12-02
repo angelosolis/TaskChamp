@@ -26,11 +26,13 @@ create table if not exists public.profiles (
   course          text,            -- degree program ('BSCS', 'BSIT', ...)
   education_level text,            -- '1st year', '2nd year', '3rd year', '4th year', 'Master''s', 'PhD'
   role            text not null default 'student' check (role in ('student','admin')),
+  status          text not null default 'pending' check (status in ('pending','approved','rejected')),
   avatar_url      text,
   created_at      timestamptz not null default now(),
   updated_at      timestamptz not null default now()
 );
 create index if not exists idx_profiles_role    on public.profiles(role);
+create index if not exists idx_profiles_status  on public.profiles(status);
 create index if not exists idx_profiles_created on public.profiles(created_at desc);
 
 -- programs: degree-program lookup (admin-managed; powers Register/Profile dropdowns)
@@ -42,8 +44,8 @@ create table if not exists public.programs (
   created_at  timestamptz not null default now()
 );
 
--- courses: subjects the student is enrolled in (per-user)
-create table if not exists public.courses (
+-- subjects: per-user subjects (CS101, MATH202) — used to be called "courses"
+create table if not exists public.subjects (
   id            uuid primary key default gen_random_uuid(),
   user_id       uuid not null references public.profiles(id) on delete cascade,
   code          text not null,
@@ -56,7 +58,7 @@ create table if not exists public.courses (
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now()
 );
-create index if not exists idx_courses_user on public.courses(user_id);
+create index if not exists idx_subjects_user on public.subjects(user_id);
 
 -- tasks
 create table if not exists public.tasks (
@@ -70,7 +72,7 @@ create table if not exists public.tasks (
   category          text,
   due_date          timestamptz,
   is_academic       boolean not null default true,                -- Academic vs Personal toggle
-  course_id         uuid references public.courses(id) on delete set null,
+  subject_id        uuid references public.subjects(id) on delete set null,
   task_type         text not null default 'other' check (task_type in ('assignment','exam','project','reading','study','other')),
   estimated_time    integer,
   actual_time       integer,
@@ -85,7 +87,7 @@ create table if not exists public.tasks (
 );
 create index if not exists idx_tasks_user     on public.tasks(user_id);
 create index if not exists idx_tasks_due_date on public.tasks(due_date);
-create index if not exists idx_tasks_course   on public.tasks(course_id);
+create index if not exists idx_tasks_subject  on public.tasks(subject_id);
 
 -- resources: files / links / notes attached to a task
 create table if not exists public.resources (
@@ -157,21 +159,25 @@ $$;
 -- ----------------------------------------------------------------------------
 
 -- 4a. Auto-create a profile row when a new auth.users row is inserted
+--      Admins are auto-approved; students start as 'pending' awaiting admin verification.
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  user_role text := coalesce(new.raw_user_meta_data->>'role', 'student');
 begin
-  insert into public.profiles (id, email, name, course, education_level, role)
+  insert into public.profiles (id, email, name, course, education_level, role, status)
   values (
     new.id,
     new.email,
     coalesce(new.raw_user_meta_data->>'name', split_part(new.email, '@', 1)),
     new.raw_user_meta_data->>'course',
     new.raw_user_meta_data->>'education_level',
-    coalesce(new.raw_user_meta_data->>'role', 'student')
+    user_role,
+    case when user_role = 'admin' then 'approved' else 'pending' end
   );
   return new;
 end;
@@ -201,8 +207,8 @@ drop trigger if exists trg_tasks_updated on public.tasks;
 create trigger trg_tasks_updated before update on public.tasks
   for each row execute function public.touch_updated_at();
 
-drop trigger if exists trg_courses_updated on public.courses;
-create trigger trg_courses_updated before update on public.courses
+drop trigger if exists trg_subjects_updated on public.subjects;
+create trigger trg_subjects_updated before update on public.subjects
   for each row execute function public.touch_updated_at();
 
 drop trigger if exists trg_events_updated on public.calendar_events;
@@ -223,6 +229,9 @@ begin
     end if;
     if new.email is distinct from old.email then
       raise exception 'Email cannot be changed here. Use the auth update flow.';
+    end if;
+    if new.status is distinct from old.status then
+      raise exception 'Only admins can change account status.';
     end if;
   end if;
   return new;
@@ -270,14 +279,14 @@ create policy "programs write" on public.programs
   for all using (public.is_admin()) with check (public.is_admin());
 
 -- courses
-alter table public.courses enable row level security;
+alter table public.subjects enable row level security;
 
-drop policy if exists "courses select" on public.courses;
-create policy "courses select" on public.courses
+drop policy if exists "subjects select" on public.subjects;
+create policy "subjects select" on public.subjects
   for select using (auth.uid() = user_id or public.is_admin());
 
-drop policy if exists "courses write" on public.courses;
-create policy "courses write" on public.courses
+drop policy if exists "subjects write" on public.subjects;
+create policy "subjects write" on public.subjects
   for all using (auth.uid() = user_id or public.is_admin())
           with check (auth.uid() = user_id or public.is_admin());
 

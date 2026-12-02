@@ -249,6 +249,54 @@ Return ONLY a valid JSON array, no markdown:
 };
 
 // ---------------------------------------------------------------------------
+// Auto-detect a task's priority level from its content.
+// Returns 'low' | 'medium' | 'high'. Falls back to 'medium' on any error.
+// ---------------------------------------------------------------------------
+export const detectTaskPriority = async (input: {
+  title: string;
+  description?: string;
+  isAcademic: boolean;
+  taskType?: string;
+  course?: string;
+  dueDate?: string;
+  weight?: number;
+}): Promise<'low' | 'medium' | 'high'> => {
+  if (!API_KEY) return 'medium';
+
+  const daysUntilDue = input.dueDate
+    ? Math.round((new Date(input.dueDate).getTime() - Date.now()) / (1000 * 60 * 60 * 24))
+    : null;
+
+  const prompt = `You are classifying the priority of a single student task. Read the info and reply with ONLY one word: "high", "medium", or "low" — nothing else.
+
+Task info:
+- Title: ${input.title}
+- Description: ${input.description || '(none)'}
+- Academic: ${input.isAcademic ? 'yes' : 'no (personal task)'}
+${input.isAcademic ? `- Type: ${input.taskType || 'other'}` : ''}
+${input.course ? `- Course: ${input.course}` : ''}
+${daysUntilDue !== null ? `- Days until due: ${daysUntilDue}` : '- No due date'}
+${input.weight ? `- Worth ${input.weight}% of final grade` : ''}
+
+Rules for classification:
+- "high"   = high-stakes (exam / major project / heavy weight ≥ 25%) OR critical personal task
+- "medium" = typical assignment / quiz / regular task
+- "low"    = small reading / quick errand / minor task
+
+Reply with EXACTLY one of: high, medium, low`;
+
+  try {
+    const result = await model.generateContent(prompt);
+    const text = result.response.text().trim().toLowerCase();
+    if (text.includes('high')) return 'high';
+    if (text.includes('low'))  return 'low';
+    return 'medium';
+  } catch {
+    return 'medium';
+  }
+};
+
+// ---------------------------------------------------------------------------
 // Combined bundle: insights + recommendations + tip in ONE API call.
 // Avoids burning 3 separate RPM slots on every screen load.
 // ---------------------------------------------------------------------------

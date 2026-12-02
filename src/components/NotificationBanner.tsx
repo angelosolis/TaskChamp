@@ -131,6 +131,11 @@ export default function NotificationBanner({ notification, onDismiss }: Props) {
             <Text variant="bodyMedium" style={[styles.title, { color: theme.text }]}>
               {notification.title}
             </Text>
+            {notification.message ? (
+              <Text variant="bodySmall" style={[styles.message, { color: theme.text }]} numberOfLines={3}>
+                {notification.message}
+              </Text>
+            ) : null}
           </View>
 
           <IconButton
@@ -179,6 +184,11 @@ const styles = StyleSheet.create({
   title: {
     fontWeight: '600',
     lineHeight: 20,
+  },
+  message: {
+    opacity: 0.95,
+    marginTop: 2,
+    lineHeight: 16,
   },
   closeButton: {
     margin: 0,

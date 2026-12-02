@@ -100,15 +100,22 @@ class StudyTimerService {
   stopTimer(): void {
     this.state.isActive = false;
     this.state.isPaused = false;
-    
+
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
     }
 
-    // Save incomplete session
-    if (this.state.currentSession && this.state.currentSession.duration > 60) {
-      this.saveSession(this.state.currentSession);
+    // Persist any session with elapsed time > 0, rounding sub-minute runs up
+    // to 1 so the Stop banner ("You logged X min") always matches a real
+    // history entry.
+    if (this.state.currentSession) {
+      const elapsedSeconds = this.state.initialTime - this.state.timeLeft;
+      if (elapsedSeconds > 0) {
+        this.state.currentSession.duration = Math.max(1, Math.floor(elapsedSeconds / 60));
+        this.state.currentSession.endTime = new Date().toISOString();
+        this.saveSession(this.state.currentSession);
+      }
     }
 
     this.resetTimer();
@@ -207,6 +214,19 @@ class StudyTimerService {
       await AsyncStorage.setItem('study_sessions', JSON.stringify(sessions));
     } catch (error) {
       console.error('Failed to save study session:', error);
+    }
+  }
+
+  // Read recent sessions (most recent first)
+  async getRecentSessions(limit: number = 10): Promise<StudySession[]> {
+    try {
+      const raw = await AsyncStorage.getItem('study_sessions');
+      const sessions: StudySession[] = raw ? JSON.parse(raw) : [];
+      return [...sessions]
+        .sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime())
+        .slice(0, limit);
+    } catch (e) {
+      return [];
     }
   }
 

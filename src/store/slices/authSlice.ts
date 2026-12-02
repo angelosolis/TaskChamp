@@ -13,6 +13,7 @@ const profileToUser = (profile: ProfileRow): User => ({
   course: profile.course || undefined,
   educationLevel: profile.education_level || undefined,
   role: profile.role,
+  status: profile.status,
 });
 
 async function fetchProfile(userId: string): Promise<User> {

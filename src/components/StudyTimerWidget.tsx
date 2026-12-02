@@ -19,23 +19,32 @@ export default function StudyTimerWidget({
 }: StudyTimerWidgetProps) {
   const [timerState, setTimerState] = useState<TimerState>(studyTimerService.getState());
   const [customMinutes, setCustomMinutes] = useState('');
+  const [recentSessions, setRecentSessions] = useState<any[]>([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [lastSessionSummary, setLastSessionSummary] = useState<{
+    duration: number;
+    type: 'focus' | 'break' | 'review';
+  } | null>(null);
 
-  const DURATION_PRESETS = [15, 25, 45, 60];
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = () => {
+      studyTimerService.getRecentSessions(10).then((r) => { if (!cancelled) setRecentSessions(r); });
+    };
+    refresh();
+    const unsubscribe = studyTimerService.subscribe((state) => {
+      if (!state.isActive) refresh();
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, []);
 
   const applyDuration = (minutes: number) => {
     if (timerState.isActive || !Number.isFinite(minutes) || minutes <= 0) return;
     studyTimerService.setTimerDuration(Math.min(minutes, 180));
   };
-
-  const applyCustomDuration = () => {
-    const parsed = parseInt(customMinutes, 10);
-    if (!Number.isNaN(parsed) && parsed > 0) {
-      applyDuration(parsed);
-      setCustomMinutes('');
-    }
-  };
-
-  const currentMinutes = Math.round(timerState.initialTime / 60);
 
   useEffect(() => {
     const unsubscribe = studyTimerService.subscribe((state) => {
@@ -60,12 +69,29 @@ export default function StudyTimerWidget({
         studyTimerService.pauseTimer();
       }
     } else {
+      const parsed = parseInt(customMinutes, 10);
+      if (!Number.isNaN(parsed) && parsed > 0) {
+        applyDuration(parsed);
+        setCustomMinutes('');
+      }
       studyTimerService.startTimer(taskId);
       onTimerStart?.();
     }
   };
 
   const handleReset = () => {
+    // Capture the current session info BEFORE stopping (stopTimer wipes it)
+    const state = studyTimerService.getState();
+    const elapsedMins = Math.max(
+      Math.floor((state.initialTime - state.timeLeft) / 60),
+      // Even sub-minute sessions get rounded to 1 so the user sees something
+      state.initialTime - state.timeLeft > 0 ? 1 : 0,
+    );
+    if (elapsedMins > 0) {
+      setLastSessionSummary({ duration: elapsedMins, type: state.sessionType });
+      // Auto-dismiss after 8s so it doesn't linger
+      setTimeout(() => setLastSessionSummary(null), 8000);
+    }
     studyTimerService.stopTimer();
   };
 
@@ -163,49 +189,17 @@ export default function StudyTimerWidget({
 
         {!timerState.isActive && timerState.sessionType === 'focus' && (
           <View style={styles.durationPicker}>
-            <Text variant="bodySmall" style={styles.durationLabel}>Duration</Text>
-            <View style={styles.presetRow}>
-              {DURATION_PRESETS.map((mins) => {
-                const selected = currentMinutes === mins;
-                return (
-                  <Button
-                    key={mins}
-                    mode={selected ? 'contained' : 'outlined'}
-                    compact
-                    onPress={() => applyDuration(mins)}
-                    style={styles.presetButton}
-                    contentStyle={styles.presetButtonContent}
-                    labelStyle={styles.presetLabel}
-                    buttonColor={selected ? getSessionColor() : undefined}
-                    textColor={selected ? '#FFFFFF' : '#374151'}
-                  >
-                    {mins}
-                  </Button>
-                );
-              })}
-            </View>
-            <View style={styles.customRow}>
-              <TextInput
-                value={customMinutes}
-                onChangeText={setCustomMinutes}
-                mode="outlined"
-                placeholder="Custom"
-                keyboardType="numeric"
-                dense
-                style={styles.customInput}
-                right={<TextInput.Affix text="min" />}
-                onSubmitEditing={applyCustomDuration}
-              />
-              <Button
-                mode="outlined"
-                compact
-                onPress={applyCustomDuration}
-                disabled={!customMinutes.trim()}
-                style={styles.customApply}
-              >
-                Set
-              </Button>
-            </View>
+            <Text variant="bodySmall" style={styles.durationLabel}>Duration (minutes)</Text>
+            <TextInput
+              value={customMinutes}
+              onChangeText={setCustomMinutes}
+              mode="outlined"
+              placeholder={`${Math.round(timerState.initialTime / 60)}`}
+              keyboardType="numeric"
+              dense
+              style={styles.customInput}
+              right={<TextInput.Affix text="min" />}
+            />
           </View>
         )}
 
@@ -253,6 +247,57 @@ export default function StudyTimerWidget({
           <Text variant="bodySmall" style={styles.taskInfo}>
             📚 Studying for task
           </Text>
+        )}
+
+        {/* Last session summary — shows immediately on Stop */}
+        {lastSessionSummary && (
+          <View style={styles.sessionSummary}>
+            <MaterialCommunityIcons name="check-circle" size={20} color="#10B981" />
+            <View style={{ flex: 1 }}>
+              <Text style={styles.summaryTitle}>
+                {lastSessionSummary.type === 'focus' ? 'Focus session complete' : 'Session saved'}
+              </Text>
+              <Text style={styles.summarySubtitle}>
+                You logged {lastSessionSummary.duration} min — added to your history below.
+              </Text>
+            </View>
+          </View>
+        )}
+
+        {recentSessions.length > 0 && (
+          <Button
+            mode="text"
+            compact
+            onPress={() => setShowHistory((v) => !v)}
+            style={styles.historyToggle}
+            icon={showHistory ? 'chevron-up' : 'history'}
+          >
+            {showHistory ? 'Hide history' : `Show recent sessions (${recentSessions.length})`}
+          </Button>
+        )}
+
+        {showHistory && (
+          <View style={styles.historyList}>
+            {recentSessions.map((s) => {
+              const date = new Date(s.startTime);
+              const isToday = date.toDateString() === new Date().toDateString();
+              const dateLabel = isToday
+                ? `Today, ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                : date.toLocaleDateString([], { month: 'short', day: 'numeric' }) +
+                  `, ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+              return (
+                <View key={s.id} style={styles.historyRow}>
+                  <MaterialCommunityIcons
+                    name={s.type === 'focus' ? 'brain' : s.type === 'break' ? 'coffee' : 'book-open'}
+                    size={16}
+                    color={s.type === 'focus' ? '#2E3A59' : s.type === 'break' ? '#10B981' : '#8B5CF6'}
+                  />
+                  <Text style={styles.historyDate}>{dateLabel}</Text>
+                  <Text style={styles.historyDuration}>{s.duration} min</Text>
+                </View>
+              );
+            })}
+          </View>
         )}
       </Card.Content>
     </Card>
@@ -309,37 +354,33 @@ const styles = StyleSheet.create({
     color: '#6B7280',
     fontWeight: '600',
   },
-  presetRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  presetButton: {
-    flex: 1,
-    borderRadius: 8,
-    minWidth: 0,
-  },
-  presetButtonContent: {
-    height: 36,
-    paddingHorizontal: 0,
-  },
-  presetLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    marginHorizontal: 0,
-  },
-  customRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
   customInput: {
-    flex: 1,
     height: 40,
     backgroundColor: '#FFFFFF',
   },
-  customApply: {
-    borderRadius: 8,
+  historyToggle: { marginTop: 8 },
+  historyList: { marginTop: 8, gap: 6 },
+  historyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingVertical: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F3F4F6',
   },
+  historyDate: { flex: 1, color: '#1F2937', fontSize: 13 },
+  historyDuration: { color: '#6B7280', fontSize: 12, fontWeight: '600' },
+  sessionSummary: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    backgroundColor: '#D1FAE5',
+    borderRadius: 8,
+    marginTop: 12,
+  },
+  summaryTitle: { color: '#065F46', fontWeight: 'bold', fontSize: 14 },
+  summarySubtitle: { color: '#047857', fontSize: 12, marginTop: 2 },
   controls: {
     flexDirection: 'row',
     gap: 8,

@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, StyleSheet, ScrollView, Dimensions, Alert } from 'react-native';
-import { Text, Card, Chip, Button, IconButton } from 'react-native-paper';
-import DraggableFlatList, { ScaleDecorator, RenderItemParams } from 'react-native-draggable-flatlist';
+import { Text, Card, Chip, Button, IconButton, Dialog, Portal } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { StackScreenProps } from '@react-navigation/stack';
 
@@ -29,38 +28,35 @@ export default function KanbanScreen({ navigation }: Props) {
   const { tasks, isLoading } = useAppSelector((state) => state.tasks);
   const { showSuccess, showWarning } = useNotification();
 
-  const [columns, setColumns] = useState<KanbanColumn[]>([]);
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null);
 
-  useEffect(() => {
-    // Organize tasks into columns
-    const todoTasks = tasks.filter(task => task.status === 'to-do');
-    const inProgressTasks = tasks.filter(task => task.status === 'in-progress');
-    const completedTasks = tasks.filter(task => task.status === 'completed');
-
-    setColumns([
-      {
-        id: 'to-do',
-        title: 'To Do',
-        color: '#EF4444',
-        icon: 'clipboard-text-outline',
-        tasks: todoTasks,
-      },
-      {
-        id: 'in-progress',
-        title: 'In Progress',
-        color: '#F59E0B',
-        icon: 'clock-outline',
-        tasks: inProgressTasks,
-      },
-      {
-        id: 'completed',
-        title: 'Done',
-        color: '#10B981',
-        icon: 'check-circle-outline',
-        tasks: completedTasks,
-      },
-    ]);
-  }, [tasks]);
+  // Cap each column to keep memory bounded on weaker Android devices —
+  // panel was hitting OOM crashes with large task counts. Older completed
+  // tasks beyond the cap are still in storage, just not rendered here.
+  const MAX_PER_COLUMN = 50;
+  const columns: KanbanColumn[] = useMemo(() => ([
+    {
+      id: 'to-do',
+      title: 'To Do',
+      color: '#EF4444',
+      icon: 'clipboard-text-outline',
+      tasks: tasks.filter(t => t.status === 'to-do').slice(0, MAX_PER_COLUMN),
+    },
+    {
+      id: 'in-progress',
+      title: 'In Progress',
+      color: '#F59E0B',
+      icon: 'clock-outline',
+      tasks: tasks.filter(t => t.status === 'in-progress').slice(0, MAX_PER_COLUMN),
+    },
+    {
+      id: 'completed',
+      title: 'Done',
+      color: '#10B981',
+      icon: 'check-circle-outline',
+      tasks: tasks.filter(t => t.status === 'completed').slice(0, MAX_PER_COLUMN),
+    },
+  ]), [tasks]);
 
   const handleTaskMove = (taskId: string, newStatus: Task['status']) => {
     dispatch(updateTaskStatus({ id: taskId, status: newStatus }));
@@ -68,24 +64,14 @@ export default function KanbanScreen({ navigation }: Props) {
   };
 
   const handleDeleteTask = (taskId: string, taskTitle: string) => {
-    showWarning(
-      'Delete Task',
-      `Are you sure you want to delete "${taskTitle}"?`,
-      [
-        {
-          text: 'Cancel',
-          style: 'cancel',
-        },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: () => {
-            dispatch(deleteTask(taskId));
-            showSuccess('Task Deleted', 'Task has been removed successfully');
-          },
-        },
-      ]
-    );
+    setDeleteTarget({ id: taskId, title: taskTitle });
+  };
+
+  const confirmDelete = async () => {
+    if (!deleteTarget) return;
+    await dispatch(deleteTask(deleteTarget.id));
+    showSuccess('Task Deleted', `"${deleteTarget.title}" has been removed.`);
+    setDeleteTarget(null);
   };
 
   const TaskCard = ({ task, onMove }: { task: Task; onMove: (status: Task['status']) => void }) => {
@@ -197,17 +183,6 @@ export default function KanbanScreen({ navigation }: Props) {
     );
   };
 
-  const renderTaskItem = ({ item, drag, isActive }: RenderItemParams<Task>) => (
-    <ScaleDecorator>
-      <View style={[styles.taskWrapper, isActive && styles.activeTask]}>
-        <TaskCard
-          task={item}
-          onMove={(status) => handleTaskMove(item.id, status)}
-        />
-      </View>
-    </ScaleDecorator>
-  );
-
   const KanbanColumn = ({ column }: { column: KanbanColumn }) => (
     <View style={styles.column}>
       <View style={[styles.columnHeader, { backgroundColor: column.color }]}>
@@ -225,10 +200,10 @@ export default function KanbanScreen({ navigation }: Props) {
       <View style={styles.columnContent}>
         {column.tasks.length === 0 ? (
           <View style={styles.emptyColumn}>
-            <MaterialCommunityIcons 
-              name={column.icon as any} 
-              size={56} 
-              color="#D1D5DB" 
+            <MaterialCommunityIcons
+              name={column.icon as any}
+              size={56}
+              color="#D1D5DB"
             />
             <Text variant="bodyMedium" style={styles.emptyText}>
               {column.id === 'to-do' ? 'No pending tasks' :
@@ -254,19 +229,20 @@ export default function KanbanScreen({ navigation }: Props) {
             )}
           </View>
         ) : (
-          <DraggableFlatList
-            data={column.tasks}
-            onDragEnd={({ data }) => {
-              // Update the local state immediately for better UX
-              setColumns(prev => prev.map(col => 
-                col.id === column.id ? { ...col, tasks: data } : col
-              ));
-            }}
-            keyExtractor={(item) => item.id}
-            renderItem={renderTaskItem}
-            contentContainerStyle={styles.taskList}
+          <ScrollView
+            nestedScrollEnabled
             showsVerticalScrollIndicator={false}
-          />
+            contentContainerStyle={styles.taskList}
+          >
+            {column.tasks.map((task) => (
+              <View key={task.id} style={styles.taskWrapper}>
+                <TaskCard
+                  task={task}
+                  onMove={(status) => handleTaskMove(task.id, status)}
+                />
+              </View>
+            ))}
+          </ScrollView>
         )}
       </View>
     </View>
@@ -368,6 +344,19 @@ export default function KanbanScreen({ navigation }: Props) {
           Dashboard
         </Button>
       </View>
+
+      <Portal>
+        <Dialog visible={!!deleteTarget} onDismiss={() => setDeleteTarget(null)}>
+          <Dialog.Title>Delete task?</Dialog.Title>
+          <Dialog.Content>
+            <Text>Are you sure you want to delete "{deleteTarget?.title}"? This cannot be undone.</Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setDeleteTarget(null)}>Cancel</Button>
+            <Button textColor="#DC2626" onPress={confirmDelete}>Delete</Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
     </View>
   );
 }

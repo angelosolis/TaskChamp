@@ -12,10 +12,9 @@ import { TaskRow, ResourceRow } from '../../types/database';
 
 // ============================================================================
 // Smart Priority Algorithm
-// Urgency  = how soon the deadline is (0-50)
-// Importance = priority + task type + grade weight (0-50)
-// Difficulty no longer boosts importance — only affects effort estimation,
-// not whether something is "urgent" (per panel feedback).
+// Urgency    = deadline proximity              (0–50)
+// Importance = priority level + task type + grade weight  (0–50)
+// Difficulty was removed: priority + due-date already capture the same signal.
 // ============================================================================
 const calculateSmartPriority = (
   task: Task
@@ -24,18 +23,20 @@ const calculateSmartPriority = (
   let urgencyScore = 0;
   let importanceScore = 0;
 
+  // ----- Urgency (deadline proximity only) -----
   if (task.dueDate) {
     const dueDate = new Date(task.dueDate);
     const daysDiff = (dueDate.getTime() - now.getTime()) / (1000 * 3600 * 24);
 
-    if (daysDiff < 0)        urgencyScore = 50;
-    else if (daysDiff <= 1)  urgencyScore = 45;
+    if (daysDiff < 0)        urgencyScore = 50;   // Overdue
+    else if (daysDiff <= 1)  urgencyScore = 45;   // Due ≤ 24h
     else if (daysDiff <= 3)  urgencyScore = 35;
     else if (daysDiff <= 7)  urgencyScore = 25;
     else if (daysDiff <= 14) urgencyScore = 15;
     else                     urgencyScore = 5;
   }
 
+  // ----- Importance -----
   importanceScore += { high: 20, medium: 12, low: 6 }[task.priority] || 6;
 
   if (task.isAcademic) {

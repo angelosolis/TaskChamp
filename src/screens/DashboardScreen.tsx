@@ -88,32 +88,38 @@ export default function DashboardScreen({ navigation }: Props) {
   );
 
   const TaskPreviewCard = ({ task }: { task: Task }) => (
-    <Surface style={styles.taskPreview} elevation={1}>
-      <View style={styles.taskPreviewContent}>
-        <View style={styles.taskPreviewLeft}>
-          <View style={[styles.priorityIndicator, { backgroundColor: 
-            task.priority === 'high' ? '#FF6B6B' : 
-            task.priority === 'medium' ? '#FFD93D' : '#6BCF7F' 
-          }]} />
-          <View style={styles.taskPreviewText}>
-            <Text variant="bodyMedium" style={styles.taskPreviewTitle} numberOfLines={1}>
-              {task.title}
-            </Text>
-            {task.dueDate && (
-              <Text variant="bodySmall" style={styles.taskPreviewDue}>
-                Due {new Date(task.dueDate).toLocaleDateString()}
+    <Pressable
+      onPress={() => navigation.navigate('TaskDetail', { taskId: task.id })}
+      android_ripple={{ color: '#EEF2FF' }}
+      style={({ pressed }) => [pressed && { opacity: 0.85 }]}
+    >
+      <Surface style={styles.taskPreview} elevation={1}>
+        <View style={styles.taskPreviewContent}>
+          <View style={styles.taskPreviewLeft}>
+            <View style={[styles.priorityIndicator, { backgroundColor:
+              task.priority === 'high' ? '#FF6B6B' :
+              task.priority === 'medium' ? '#FFD93D' : '#6BCF7F'
+            }]} />
+            <View style={styles.taskPreviewText}>
+              <Text variant="bodyMedium" style={styles.taskPreviewTitle} numberOfLines={1}>
+                {task.title}
               </Text>
-            )}
+              {task.dueDate && (
+                <Text variant="bodySmall" style={styles.taskPreviewDue}>
+                  Due {new Date(task.dueDate).toLocaleDateString()} · {new Date(task.dueDate).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </Text>
+              )}
+            </View>
           </View>
+          <IconButton
+            icon="pencil"
+            size={20}
+            iconColor="#6366F1"
+            onPress={() => navigation.navigate('TaskDetail', { taskId: task.id })}
+          />
         </View>
-        <IconButton
-          icon="chevron-right"
-          size={20}
-          iconColor="#9CA3AF"
-          onPress={() => navigation.navigate('TaskList')}
-        />
-      </View>
-    </Surface>
+      </Surface>
+    </Pressable>
   );
 
   return (

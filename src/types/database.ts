@@ -2,6 +2,7 @@
 // Stored in DB as snake_case; UI/state code uses camelCase via mappers.
 
 export type UserRole = 'student' | 'admin';
+export type AccountStatus = 'pending' | 'approved' | 'rejected';
 
 export type TaskStatus = 'to-do' | 'in-progress' | 'completed';
 export type Priority = 'low' | 'medium' | 'high';
@@ -23,6 +24,7 @@ export interface ProfileRow {
   course: string | null;
   education_level: string | null;
   role: UserRole;
+  status: AccountStatus;
   avatar_url: string | null;
   created_at: string;
   updated_at: string;
@@ -61,7 +63,7 @@ export interface TaskRow {
   category: string | null;
   due_date: string | null;
   is_academic: boolean;
-  course_id: string | null;
+  subject_id: string | null;
   task_type: TaskType;
   estimated_time: number | null;
   actual_time: number | null;

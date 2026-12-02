@@ -28,7 +28,7 @@ async function getUserId(): Promise<string> {
 export const loadCourses = createAsyncThunk('academic/loadCourses', async () => {
   await getUserId();
   const { data, error } = await supabase
-    .from('courses')
+    .from('subjects')
     .select('*')
     .order('code', { ascending: true });
   if (error) throw new Error(error.message);
@@ -43,7 +43,7 @@ export const addCourse = createAsyncThunk(
     const color = input.color || COURSE_COLORS[state.courses.length % COURSE_COLORS.length];
 
     const { data, error } = await supabase
-      .from('courses')
+      .from('subjects')
       .insert(courseToInsertRow({ ...input, color }, userId) as any)
       .select('*')
       .single();
@@ -57,7 +57,7 @@ export const updateCourse = createAsyncThunk(
   async (course: Course) => {
     await getUserId();
     const { data, error } = await supabase
-      .from('courses')
+      .from('subjects')
       .update(courseToUpdateRow(course) as any)
       .eq('id', course.id)
       .select('*')
@@ -69,7 +69,7 @@ export const updateCourse = createAsyncThunk(
 
 export const deleteCourse = createAsyncThunk('academic/deleteCourse', async (id: string) => {
   await getUserId();
-  const { error } = await supabase.from('courses').delete().eq('id', id);
+  const { error } = await supabase.from('subjects').delete().eq('id', id);
   if (error) throw new Error(error.message);
   return id;
 });

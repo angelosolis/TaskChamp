@@ -65,12 +65,12 @@ export default function ManageCoursesScreen({ navigation }: Props) {
     setForm(emptyForm);
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     const code = form.code.trim().toUpperCase();
     const name = form.name.trim();
 
     if (!code || !name) {
-      showError('Missing info', 'Course code and name are required.');
+      showError('Missing info', 'Subject code and name are required.');
       return;
     }
 
@@ -78,45 +78,52 @@ export default function ManageCoursesScreen({ navigation }: Props) {
     const currentGrade = form.currentGrade.trim() ? parseFloat(form.currentGrade) : undefined;
     const targetGrade = form.targetGrade.trim() ? parseFloat(form.targetGrade) : undefined;
 
-    if (editingId) {
-      const existing = courses.find((c) => c.id === editingId);
-      if (!existing) return;
-      dispatch(updateCourse({
-        ...existing,
-        code,
-        name,
-        professor: form.professor.trim() || undefined,
-        credits,
-        currentGrade,
-        targetGrade,
-      }));
-      showSuccess('Course updated', `${code} saved.`);
-    } else {
-      dispatch(addCourse({
-        code,
-        name,
-        professor: form.professor.trim() || undefined,
-        credits,
-        currentGrade,
-        targetGrade,
-      }));
-      showSuccess('Course added', `${code} added to your courses.`);
+    try {
+      if (editingId) {
+        const existing = courses.find((c) => c.id === editingId);
+        if (!existing) return;
+        await dispatch(updateCourse({
+          ...existing,
+          code,
+          name,
+          professor: form.professor.trim() || undefined,
+          credits,
+          currentGrade,
+          targetGrade,
+        })).unwrap();
+        showSuccess('Subject updated', `${code} saved.`);
+      } else {
+        await dispatch(addCourse({
+          code,
+          name,
+          professor: form.professor.trim() || undefined,
+          credits,
+          currentGrade,
+          targetGrade,
+        })).unwrap();
+        showSuccess('Subject added', `${code} added to your subjects.`);
+      }
+      closeDialog();
+    } catch (e: any) {
+      showError('Could not save subject', e?.message || 'Unknown error.');
     }
-
-    closeDialog();
   };
 
-  const handleDelete = (id: string) => {
-    dispatch(deleteCourse(id));
-    setConfirmDeleteId(null);
-    showWarning('Course deleted', 'The course has been removed.');
+  const handleDelete = async (id: string) => {
+    try {
+      await dispatch(deleteCourse(id)).unwrap();
+      setConfirmDeleteId(null);
+      showWarning('Subject deleted', 'The subject has been removed.');
+    } catch (e: any) {
+      showError('Could not delete', e?.message || 'Unknown error.');
+    }
   };
 
   return (
     <View style={styles.container}>
       <ModernHeader
-        title="Manage Courses"
-        subtitle={`${courses.length} course${courses.length === 1 ? '' : 's'}`}
+        title="Manage Subjects"
+        subtitle={`${courses.length} subject${courses.length === 1 ? '' : 's'}`}
         gradient={['#6366F1', '#8B5CF6']}
         showBackButton
         onBackPress={() => navigation.goBack()}
@@ -128,10 +135,10 @@ export default function ManageCoursesScreen({ navigation }: Props) {
             <Card.Content style={styles.emptyContent}>
               <MaterialCommunityIcons name="school-outline" size={48} color="#9CA3AF" />
               <Text variant="titleMedium" style={styles.emptyTitle}>
-                No courses yet
+                No subjects yet
               </Text>
               <Text variant="bodyMedium" style={styles.emptyText}>
-                Add your first course to start tracking grades and assignments.
+                Add your first subject to start tracking grades and assignments.
               </Text>
               <Button
                 mode="contained"
@@ -139,7 +146,7 @@ export default function ManageCoursesScreen({ navigation }: Props) {
                 style={styles.emptyButton}
                 buttonColor="#6366F1"
               >
-                Add Course
+                Add Subject
               </Button>
             </Card.Content>
           </Card>
@@ -215,14 +222,14 @@ export default function ManageCoursesScreen({ navigation }: Props) {
 
       <Portal>
         <Dialog visible={dialogVisible} onDismiss={closeDialog} style={styles.dialog}>
-          <Dialog.Title>{editingId ? 'Edit Course' : 'Add Course'}</Dialog.Title>
+          <Dialog.Title>{editingId ? 'Edit Subject' : 'Add Subject'}</Dialog.Title>
           <Dialog.ScrollArea style={styles.dialogScrollArea}>
             <KeyboardAvoidingView
               behavior={Platform.OS === 'ios' ? 'padding' : undefined}
             >
               <ScrollView contentContainerStyle={styles.dialogContent}>
                 <TextInput
-                  label="Course Code *"
+                  label="Subject Code *"
                   value={form.code}
                   onChangeText={(v) => setForm({ ...form, code: v })}
                   mode="outlined"
@@ -231,7 +238,7 @@ export default function ManageCoursesScreen({ navigation }: Props) {
                   style={styles.dialogInput}
                 />
                 <TextInput
-                  label="Course Name *"
+                  label="Subject Name *"
                   value={form.name}
                   onChangeText={(v) => setForm({ ...form, name: v })}
                   mode="outlined"
@@ -285,7 +292,7 @@ export default function ManageCoursesScreen({ navigation }: Props) {
         </Dialog>
 
         <Dialog visible={confirmDeleteId !== null} onDismiss={() => setConfirmDeleteId(null)}>
-          <Dialog.Title>Delete course?</Dialog.Title>
+          <Dialog.Title>Delete subject?</Dialog.Title>
           <Dialog.Content>
             <Text>This will remove the course. Tasks linked to it will remain but lose their course reference.</Text>
           </Dialog.Content>
