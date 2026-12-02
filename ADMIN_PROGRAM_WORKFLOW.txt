@@ -1,0 +1,248 @@
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION 1 — High-level Admin Flow (drop into manuscript as Figure: Admin Flowchart)
+────────────────────────────────────────────────────────────────────────────────
+
+                          ┌────────────────────┐
+                          │   Open TaskChamp   │
+                          └─────────┬──────────┘
+                                    │
+                          ┌─────────▼──────────┐
+                          │  Existing session? │
+                          └─────┬───────┬──────┘
+                            no  │       │  yes
+                                │       │
+                ┌───────────────▼─┐   ┌─▼────────────────────────┐
+                │  Login screen   │   │ Resume session           │
+                │  email + pwd    │   │ Fetch profile row        │
+                └─────────┬───────┘   └─┬────────────────────────┘
+                          │             │
+                          └──────┬──────┘
+                                 │
+                       ┌─────────▼──────────┐
+                       │ Read profile.role  │
+                       └─────┬───────┬──────┘
+                  'student'  │       │  'admin'
+                             │       │
+                ┌────────────▼─┐   ┌─▼────────────────────────────┐
+                │ Student tabs │   │  ADMIN PANEL (4 bottom tabs) │
+                │ (out of      │   │                              │
+                │  scope here) │   │   Dashboard | Students       │
+                └──────────────┘   │   Programs  | Profile        │
+                                   └─┬─────┬─────┬──────┬─────────┘
+                                     │     │     │      │
+                                     ▼     ▼     ▼      ▼
+                                  (UC-A2)(UC-A4) (UC-A10)(UC-A11/12)
+                                   stats  list   CRUD    profile/logout
+                                          + filter        actions
+                                          + actions
+                                          (A5/A6/A7/A8/A9)
+
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION 2 — Step-by-step (paste-ready prose for the manuscript)
+────────────────────────────────────────────────────────────────────────────────
+
+A. ENTRY
+
+  1. The Admin launches the TaskChamp app on their device.
+
+  2. The system checks AsyncStorage for an existing Supabase session.
+
+       2a. If a session exists, the system silently calls
+           supabase.auth.getSession(), then loads the matching profile row
+           (loadUser thunk). The flow continues at step 4.
+
+       2b. If no session exists, the Login screen is shown. The Admin enters
+           their email and password and taps "Sign In". The system calls
+           supabase.auth.signInWithPassword(). On success, the system fetches
+           the profile row.
+
+  3. After authentication, the system reads profile.role. If role = 'admin',
+     the navigation router mounts the AdminNavigator. If role = 'student',
+     the student tabs are shown instead (out of scope for this flowchart).
+
+  4. The Admin lands on the AdminNavigator's first tab — the Admin Dashboard.
+
+
+B. ADMIN DASHBOARD (UC-A2)
+
+  5. On mount, the system fires six COUNT queries in parallel against
+     Supabase:
+
+         total students, total admins, total tasks, total events,
+         total active programs, signups in the last 7 days
+
+  6. The results are rendered as six stat cards. The Admin can pull-to-refresh
+     to re-run the queries.
+
+
+C. STUDENTS TAB (UC-A4 → UC-A5 / A6 / A7 / A8 / A9)
+
+  7. The Admin taps the "Students" tab.
+
+  8. The system fetches every profile row plus every program row in parallel.
+     Row-level security allows the admin (is_admin() = true) to read all
+     profiles regardless of owner.
+
+  9. Each profile is rendered as a card showing:
+
+         name · email · status chip (pending/approved/rejected)
+                       · course chip · education-level chip · role chip
+         + edit and delete icon buttons
+         + "Approve / Reject" buttons if status = 'pending'
+         + "Reconsider" button if status = 'rejected'
+
+ 10. The screen subtitle shows the total registered count and the pending
+     count. Above the list, four filter chips let the Admin narrow down by
+     status (All / Pending / Approved / Rejected).
+
+ 11. From here the Admin can:
+
+       11a. Approve a pending student (UC-A5). The system UPDATEs status
+            to 'approved'. Supabase Realtime pushes the change to the
+            student's app, which automatically transitions them off the
+            PendingApprovalScreen into the main student tabs.
+
+       11b. Reject a pending student (UC-A6). The system UPDATEs status to
+            'rejected'. Realtime pushes the change; the student now sees the
+            "Rejected" variant of the PendingApprovalScreen.
+
+       11c. Reconsider a rejected student (UC-A7) — same as Approve, but
+            from the rejected state.
+
+       11d. Edit a student (UC-A8). A dialog opens with name, course
+            (drawn from the programs registry), education level, and role.
+            On Save, the system UPDATEs the row. The status / role guard
+            trigger permits the change because is_admin() = true.
+
+       11e. Delete a student (UC-A9). A confirmation dialog appears. On
+            confirm, the system DELETEs the profile row. Cascade rules
+            wipe their tasks, subjects, calendar events, and study sessions
+            (the auth.users row stays — only a Supabase service role can
+            purge that).
+
+
+D. PROGRAMS TAB (UC-A10)
+
+ 12. The Admin taps the "Programs" tab.
+
+ 13. The system fetches every row from the programs table sorted by code.
+
+ 14. Each program is rendered as a card with code + name + edit / delete
+     icons.
+
+ 15. The Admin can:
+
+       15a. Tap the floating "+" button to add a new program. A dialog
+            collects code (uppercased automatically) and name. On Add, a
+            row is inserted into programs. The new program is immediately
+            available in the Register screen's course dropdown.
+
+       15b. Tap a card's pencil to edit. A dialog allows updating code,
+            name, and the Active toggle.
+
+       15c. Toggle Active off to hide the program from the registration
+            dropdown without deleting historical data. Existing students
+            keep their assigned course.
+
+       15d. Tap the trash icon to delete a program after confirmation.
+
+
+E. PROFILE TAB (UC-A11 / UC-A12)
+
+ 16. The Admin taps the "Profile" tab.
+
+ 17. The system shows the admin's name, email, and role chip.
+
+ 18. The Admin can tap "Edit" to open a dialog and update their name,
+     course, or education level. Email cannot be changed here (would
+     require the auth flow).
+
+ 19. The Admin can tap "Sign Out" to log out. supabase.auth.signOut() is
+     called, the auth state listener fires SIGNED_OUT, and the app routes
+     back to the Login screen. Realtime subscriptions tied to the admin's
+     session are torn down.
+
+
+F. BACKGROUND BEHAVIOR (UC-A3)
+
+ 20. While the Admin is logged in, an additional Supabase Realtime channel
+     listens for INSERTs into the profiles table where role = 'student'.
+
+ 21. When a new student signs up anywhere in the system, the Admin's app
+     receives the INSERT event and shows a brief in-app banner:
+
+         "📥 New registration: [name] ([course]) is awaiting approval."
+
+ 22. Tapping the Students tab and the Pending filter (UC-A4) brings the
+     Admin to the new pending row immediately.
+
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION 3 — Process diagram (compact, for a small inline figure)
+────────────────────────────────────────────────────────────────────────────────
+
+         Launch app
+             │
+             ▼
+        Has session? ──no──► Login screen ──┐
+             │ yes                           │
+             ▼                               ▼
+        Load profile ◄────────────── Authenticate
+             │
+             ▼
+        role = admin? ──no──► (Student flow)
+             │ yes
+             ▼
+   ┌──── Admin Panel (4 tabs) ────┐
+   │                              │
+   ▼                              │
+ Dashboard ◄── pull-to-refresh    │
+   │                              │
+   ▼                              │
+ Students ──► [filter pending]    │
+   │            │                 │
+   │            ├─ Approve  ──► (Realtime → student welcome)
+   │            ├─ Reject   ──► (Realtime → student rejected)
+   │            ├─ Edit     ──► UPDATE profile
+   │            └─ Delete   ──► DELETE profile (cascades)
+   ▼                              │
+ Programs                         │
+   ├─ Add            ──► INSERT   │
+   ├─ Edit / Toggle  ──► UPDATE   │
+   └─ Delete         ──► DELETE   │
+   │                              │
+   ▼                              │
+ Profile                          │
+   ├─ Edit  ──► UPDATE profile    │
+   └─ Logout ──► signOut() ───────┘ (back to Launch)
+
+   ((( background: realtime INSERT on profiles → banner notification )))
+
+
+────────────────────────────────────────────────────────────────────────────────
+SECTION 4 — Mapping to the code (for verification by the developer)
+────────────────────────────────────────────────────────────────────────────────
+
+  Step in workflow                 Source file
+  -------------------------------- -----------------------------------------
+  Auth + role routing              src/navigation/AppNavigator.tsx
+  AdminNavigator (4 tabs)          src/navigation/AdminNavigator.tsx
+  Dashboard counts                 src/screens/admin/AdminDashboardScreen.tsx
+  Students CRUD + approve flow     src/screens/admin/AdminUsersScreen.tsx
+  Programs CRUD                    src/screens/admin/AdminProgramsScreen.tsx
+  Profile (shared with student)    src/screens/ProfileScreen.tsx
+  Realtime registration listener   src/navigation/AdminNavigator.tsx (effect)
+  Realtime student approval push   src/navigation/AppNavigator.tsx  (effect)
+  Programs slice                   src/store/slices/programsSlice.ts
+  Auth slice (sign-in / load)      src/store/slices/authSlice.ts
+  RLS + status / role triggers     supabase/schema.sql,
+                                   supabase/migration-add-status.sql
+
+
+================================================================================
+END OF FILE
+================================================================================

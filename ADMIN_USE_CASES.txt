@@ -1,0 +1,327 @@
+ACTORS
+------
+- Admin              UCLM staff with role = 'admin' and status = 'approved'
+- System             TaskChamp app + Supabase backend
+- Student            Indirectly involved when Admin approves / rejects them
+- Task AI            (NOT used by Admin)
+
+
+================================================================================
+UC-A1 — Admin Login
+================================================================================
+Actor:        Admin
+Precondition: Admin account exists in the system (seeded via SQL or promoted
+              from a registered user).
+Trigger:      Admin opens TaskChamp on a fresh launch or after logging out.
+
+Main flow:
+  1. Admin opens the app and sees the Login screen.
+  2. Admin enters email and password.
+  3. System sends credentials to Supabase Auth.
+  4. Supabase verifies credentials and returns a session.
+  5. System fetches the admin's profile row.
+  6. System detects role = 'admin' and routes to the Admin Panel
+     (Dashboard / Students / Programs / Profile tabs).
+
+Alternative:
+  4a. Wrong password → System shows "Incorrect password" error.
+  5a. No profile row → System shows "Profile not found" error.
+
+Postcondition: Admin is signed in and viewing the Admin Dashboard.
+
+
+================================================================================
+UC-A2 — View Admin Dashboard
+================================================================================
+Actor:        Admin
+Precondition: Admin is logged in.
+Trigger:      Admin opens the app or taps the Dashboard tab.
+
+Main flow:
+  1. System runs six COUNT queries in parallel:
+       - Total students (role='student')
+       - Total admins (role='admin')
+       - Total tasks (all users)
+       - Total calendar events (all users)
+       - Total active programs
+       - New signups in the last 7 days
+  2. System displays each count in a grid card.
+  3. Admin can pull-to-refresh to re-fetch.
+
+Postcondition: Admin has an at-a-glance view of system activity.
+
+
+================================================================================
+UC-A3 — Receive Live Registration Notification
+================================================================================
+Actor:        System (acting on Admin's behalf)
+Precondition: Admin is logged in. Supabase Realtime is enabled on the
+              profiles table.
+Trigger:      A new student account is registered (a row is inserted into
+              profiles with role='student', status='pending').
+
+Main flow:
+  1. System (Supabase Realtime) sends an INSERT event to the admin's app.
+  2. Admin's app shows an in-app banner notification:
+       "📥 New registration: [name] ([course]) is awaiting approval."
+  3. Notification auto-dismisses after 4 seconds.
+
+Postcondition: Admin is aware of the new pending registration in real time.
+
+
+================================================================================
+UC-A4 — View Pending Registrations
+================================================================================
+Actor:        Admin
+Precondition: Admin is logged in. At least one student exists with
+              status='pending'.
+Trigger:      Admin taps the "Students" tab.
+
+Main flow:
+  1. System fetches all profile rows (RLS allows admin to see all).
+  2. System displays them as a list with status / course / education / role
+     chips.
+  3. Admin taps the "Pending" filter chip.
+  4. System filters the list to only show status='pending' students.
+  5. Pending count is also visible in the screen subtitle.
+
+Postcondition: Admin sees only registrations awaiting approval.
+
+
+================================================================================
+UC-A5 — Approve a Student Registration
+================================================================================
+Actor:        Admin
+Precondition: A student exists with status='pending'.
+Trigger:      Admin taps the "Approve" button on a pending student's card.
+
+Main flow:
+  1. System updates the student's profile: status = 'approved'.
+  2. The status guard trigger allows the change because Admin's is_admin()
+     returns true.
+  3. System updates the local list (status chip turns green).
+  4. Supabase Realtime sends an UPDATE event to the student's app (if online).
+  5. Student's app receives the event and shows:
+       "🎉 Account approved! Welcome to TaskChamp."
+  6. Student's app dispatches loadUser() and the navigation router moves
+     the student off the "Awaiting Approval" screen into the main student
+     tabs.
+
+Postcondition: Student can now use the app.
+
+
+================================================================================
+UC-A6 — Reject a Student Registration
+================================================================================
+Actor:        Admin
+Precondition: A student exists with status='pending'.
+Trigger:      Admin taps the "Reject" button on a pending student's card.
+
+Main flow:
+  1. System updates the student's profile: status = 'rejected'.
+  2. Local list updates (status chip turns red).
+  3. Realtime UPDATE fires on the student's app (if online).
+  4. Student's PendingApprovalScreen re-renders with the "Rejected" variant —
+     gradient turns red, message reads "Your account was not approved. Contact
+     your administrator."
+
+Postcondition: Student is locked out of the main app.
+
+
+================================================================================
+UC-A7 — Reconsider a Rejected Student
+================================================================================
+Actor:        Admin
+Precondition: A student exists with status='rejected'.
+Trigger:      Admin taps the "Reconsider (Approve)" button on a rejected
+              student's card.
+
+Main flow:
+  Same as UC-A5, except the source state was rejected instead of pending.
+
+
+================================================================================
+UC-A8 — Edit a Student Record
+================================================================================
+Actor:        Admin
+Precondition: Admin is on the Students tab.
+Trigger:      Admin taps the pencil (edit) icon on a student's card.
+
+Main flow:
+  1. System opens an Edit dialog with current values.
+  2. Admin can change:
+       - name
+       - course (degree program from the programs table)
+       - education level
+       - role (student ↔ admin)
+  3. Admin taps "Save".
+  4. System dispatches an UPDATE on the student's profile row.
+  5. The role-guard trigger allows the role change because Admin's
+     is_admin() returns true.
+  6. Local list refreshes with the updated values.
+
+Alternative:
+  4a. Save fails (e.g., network) → System shows error toast; dialog stays
+      open so admin can retry.
+
+Postcondition: Student's profile reflects the edits. If the role was changed
+               to admin, that user is now an admin on next login or auth
+               refresh.
+
+
+================================================================================
+UC-A9 — Delete a Student Record
+================================================================================
+Actor:        Admin
+Precondition: A student exists.
+Trigger:      Admin taps the trash icon on a student's card.
+
+Main flow:
+  1. System shows a confirmation dialog.
+  2. Admin taps "Delete".
+  3. System sends a DELETE on the profiles row.
+  4. Cascade delete fires: all tasks / subjects / events / study sessions
+     for that user are removed.
+  5. Local list refreshes without that user.
+
+Note: The underlying auth.users row stays — only an admin in the Supabase
+      dashboard can fully purge auth records.
+
+Postcondition: Student's app data is removed; their auth account remains on
+               the auth backend until manually purged.
+
+
+================================================================================
+UC-A10 — Manage Degree Programs (CRUD)
+================================================================================
+Actor:        Admin
+Precondition: Admin is logged in.
+Trigger:      Admin taps the "Programs" tab.
+
+Main flow:
+  1. System fetches all rows from programs (sorted by code).
+  2. System renders each as a card with code + name.
+  3. Admin can:
+       - Add (+ FAB):     opens a dialog → fills code + name → taps Add →
+                          row inserted into programs. Available immediately
+                          in the Register dropdown.
+       - Edit (pencil):   opens dialog with current values + Active toggle →
+                          edits → Save updates the row.
+       - Toggle Active:   flips is_active. Inactive programs disappear from
+                          the registration dropdown but existing students
+                          keep their assigned program.
+       - Delete (trash):  confirmation dialog → DELETE row.
+
+Postcondition: The program registry reflects the admin's changes.
+               Registration dropdown updates on next load.
+
+
+================================================================================
+UC-A11 — Edit Own Profile
+================================================================================
+Actor:        Admin
+Precondition: Admin is logged in.
+Trigger:      Admin taps the "Profile" tab → "Edit" button.
+
+Main flow:
+  1. System opens the Edit dialog with admin's current name, course (often
+     blank for admins), education level (often blank for admins).
+  2. Admin can change name (course / edu rarely apply to admins but can be
+     set).
+  3. Admin taps "Save".
+  4. System UPDATEs the profile row.
+  5. Email changes require the auth flow (not editable here).
+
+Postcondition: Admin's profile reflects the edits.
+
+
+================================================================================
+UC-A12 — Admin Logout
+================================================================================
+Actor:        Admin
+Precondition: Admin is logged in.
+Trigger:      Admin taps Profile → Logout.
+
+Main flow:
+  1. System calls supabase.auth.signOut().
+  2. The auth state listener fires SIGNED_OUT.
+  3. App routes back to the Login screen.
+  4. Realtime subscriptions tied to the admin session are torn down.
+
+Postcondition: Admin is signed out; app shows Login screen.
+
+
+================================================================================
+SUMMARY TABLE — ADMIN USE CASES
+================================================================================
+
+  ID      Use Case                                Triggered By    Other actor
+  ------  --------------------------------------  --------------  --------------
+  UC-A1   Admin Login                             Admin           —
+  UC-A2   View Admin Dashboard                    Admin           —
+  UC-A3   Receive Live Registration Notification  System          Student
+                                                  (Realtime)      (registers)
+  UC-A4   View Pending Registrations              Admin           —
+  UC-A5   Approve Student                         Admin           Student
+                                                                  (notified)
+  UC-A6   Reject Student                          Admin           Student
+                                                                  (notified)
+  UC-A7   Reconsider Rejected Student             Admin           Student
+                                                                  (notified)
+  UC-A8   Edit Student Record                     Admin           —
+  UC-A9   Delete Student Record                   Admin           —
+  UC-A10  Manage Programs (CRUD)                  Admin           —
+  UC-A11  Edit Own Profile                        Admin           —
+  UC-A12  Admin Logout                            Admin           —
+
+
+================================================================================
+INCLUDES / EXTENDS — ADMIN USE CASES
+================================================================================
+
+  UC-A1  Admin Login              <<includes>>  Validate Credentials (Supabase)
+  UC-A1  Admin Login              <<includes>>  Fetch Profile
+  UC-A5  Approve Student          <<includes>>  Notify Student (Realtime)
+  UC-A6  Reject Student           <<includes>>  Notify Student (Realtime)
+  UC-A7  Reconsider Student       <<includes>>  Notify Student (Realtime)
+  UC-A9  Delete Student Record    <<includes>>  Cascade Delete Student Data
+  UC-A10 Manage Programs          <<includes>>  Update Registration Dropdown
+
+
+================================================================================
+FOR THE USE CASE DIAGRAM (DRAWING SPEC)
+================================================================================
+
+Place "Admin Module" boundary box containing:
+
+  Account
+  ├─ Admin Login            (UC-A1)
+  ├─ Edit Own Profile       (UC-A11)
+  └─ Logout                 (UC-A12)
+
+  Dashboard
+  └─ View Admin Dashboard   (UC-A2)
+
+  Registration Approval
+  ├─ Receive Notification   (UC-A3)  — actor: System (Task AI / Realtime)
+  ├─ View Pending           (UC-A4)
+  ├─ Approve Student        (UC-A5)
+  ├─ Reject Student         (UC-A6)
+  └─ Reconsider Student     (UC-A7)
+
+  Student Records
+  ├─ Edit Student           (UC-A8)
+  └─ Delete Student         (UC-A9)
+
+  Program Registry
+  └─ Manage Programs        (UC-A10)
+       └─ Add / Edit / Toggle Active / Delete
+
+Lines from "Admin" actor → all of the above use cases.
+Line from "Student" actor (outside Admin Module) ← Receive Notification
+   (Student receives notification when admin acts on their account).
+
+
+================================================================================
+END OF FILE
+================================================================================
